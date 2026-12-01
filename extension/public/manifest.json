@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Stoplight",
-  "version": "0.1.0.4",
-  "version_name": "0.1.0-alpha.4",
+  "version": "0.1.0.5",
+  "version_name": "0.1.0-alpha.5",
   "description": "Pause, inspect, edit, and continue API requests from the current tab.",
   "minimum_chrome_version": "118",
   "icons": {

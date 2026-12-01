@@ -39,6 +39,8 @@ That permission is required because MV3 extensions cannot rely on blocking `webR
 
 Stoplight attaches only to the single tab the user arms. Its page metadata reads are limited to the current URL and title; it does not inspect other page content.
 
+The development build also uses the debugger to read a specific creation response when a user selects **Show the saved title from TestYard’s POST reply** during the Notes example. It displays the returned title in the panel for that session. [Development build data handling](../privacy/data-handling.md#network-behavior)
+
 ### `tabs`
 
 Required to show and validate the website tab Stoplight is about to arm, especially when the Stoplight panel itself has focus. Stoplight uses tab URL and title metadata to reject known unsupported Chrome pages and its own extension panel before attaching the debugger. If Chrome initially hides an active tab’s URL, the requested attachment permits URL validation before interception is enabled.
@@ -56,3 +58,13 @@ Required to persist the current session state and lightweight per-origin prefere
 ### `activeTab`
 
 Required for the user-initiated arm action on the selected tab.
+
+## Screenshot upload order
+
+These English screenshots show the refreshed side panel in the local preview. Pair them with the build that includes this interface. Each file is a full-bleed 1280 × 800 PNG. [Chrome Web Store screenshot guidance](https://developer.chrome.com/docs/webstore/best-listing#screenshots)
+
+1. [Pause and edit API requests](screenshots/01-edit-a-request.png) shows a held PATCH with an edited JSON body and the **Continue Edited** button.
+2. [Arm one browser tab](screenshots/02-arm-a-tab.png) shows the target URL, origin allowlist and **Arm Current Tab** before attachment.
+3. [Follow a CORS preflight](screenshots/03-handle-a-preflight.png) shows the OPTIONS request and the guidance for continuing to the POST.
+
+The product views are crops of Chrome's native docked side panel. The Fieldwork Notes example used synthetic data and local servers.

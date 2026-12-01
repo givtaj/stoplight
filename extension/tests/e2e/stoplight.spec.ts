@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { PORT_NAME, type WorkerEvent } from "../../src/shared/types";
 import {
   armCurrentTabFromSidePanel,
   continueEditedFromSidePanel,
@@ -67,10 +68,15 @@ test.describe("Stoplight extension release flows", () => {
     try {
       const { server, sidePanel, targetPage } = harness;
 
+      const guide = sidePanel.getByText("Try an example edit", { exact: true });
+      const practiceLink = sidePanel.getByRole("link", { name: "TestYard Notes" });
+      await guide.click();
+      await expect(practiceLink).toHaveAttribute("href", "https://testyard.onrender.com/practice/notes");
       await targetPage.bringToFront();
       await armCurrentTabFromSidePanel(sidePanel, server.origin);
       await expect(sidePanel.locator("#tab-url")).toContainText(server.origin);
       await waitForText(sidePanel, "#request-phase", "waiting");
+      await expect(practiceLink).toBeVisible();
       server.reset();
 
       await targetPage.evaluate(() => {
@@ -93,6 +99,10 @@ test.describe("Stoplight extension release flows", () => {
       await expect.poll(() => server.requestsSnapshot.length).toBe(0);
       await expect.poll(() => sidePanel.locator(".queue-item").count()).toBe(1);
       await waitForText(sidePanel, "#request-phase", "held");
+      await expect(practiceLink).toBeVisible();
+      await guide.press("Enter");
+      await expect(practiceLink).toBeHidden();
+      await expect(guide).toBeFocused();
 
       const originalHeaders = await sidePanel.locator("#headers-editor").inputValue();
       const editedHeaders = originalHeaders.replace(
@@ -121,8 +131,136 @@ test.describe("Stoplight extension release flows", () => {
 
       await expect.poll(() => sidePanel.locator(".queue-item").count()).toBe(0);
       await waitForText(sidePanel, "#request-phase", "forwarded");
+      await expect(guide).toBeVisible();
+      await expect(practiceLink).toBeHidden();
       await expect(sidePanel.locator("#phase-detail")).toContainText("does not prove remote receipt");
       await waitForText(sidePanel, "#diff-summary", "No request selected.");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("keeps a held draft when the same tab is armed again", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { server, sidePanel, targetPage } = harness;
+      const armButton = sidePanel.locator("#arm-button");
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
+      await expect(armButton).toHaveText("Arm Current Tab");
+      await armButton.click();
+      await expect(armButton).toHaveText("Armed");
+      await expect(armButton).toBeDisabled();
+
+      const original = '{"title":"original"}';
+      const edited = '{"title":"café edited"}';
+      const request = await startFixtureRequest(targetPage, {
+        url: "/api/same-tab-arm",
+        headers: { "content-type": "application/json" },
+        body: original,
+      });
+      const queue = sidePanel.locator(".queue-item");
+      const body = sidePanel.locator("#body-editor");
+      await expect(queue).toHaveCount(1);
+      await expect(body).toHaveValue(original);
+      await body.fill(edited);
+      await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
+      const heldId = (await queue.getAttribute("data-request-id")) ?? "";
+      expect(heldId).not.toBe("");
+
+      await armButton.click({ force: true });
+      await server.expectRequestCountToRemain(0);
+      await targetPage.bringToFront();
+
+      const armUpdate = await sidePanel.evaluate(async ({ portName, url }) => {
+        const tab = (await chrome.tabs.query({})).find((entry) => entry.url === url);
+        if (tab?.id === undefined) throw new Error("Could not identify the armed fixture tab.");
+
+        const port = chrome.runtime.connect({ name: portName });
+        try {
+          return await new Promise<WorkerEvent>((resolve, reject) => {
+            let initialTargetTimestamp: number | undefined;
+            port.onMessage.addListener((event: WorkerEvent) => {
+              if (event.type === "error") {
+                reject(new Error(event.message));
+                return;
+              }
+              if (initialTargetTimestamp === undefined) {
+                initialTargetTimestamp = event.state.armTarget.updatedAtMs;
+                port.postMessage({ type: "armActiveTab", expectedTabId: tab.id, expectedTabUrl: url });
+              } else if (event.state.armTarget.updatedAtMs !== initialTargetTimestamp) {
+                resolve(event);
+              }
+            });
+          });
+        } finally {
+          port.disconnect();
+        }
+      }, { portName: PORT_NAME, url: targetPage.url() });
+      expect(armUpdate).toMatchObject({
+        type: "state",
+        state: { debuggerStatus: "attached", queue: [{ id: heldId, body: { text: original } }] },
+      });
+      await server.expectRequestCountToRemain(0);
+      await expect(queue).toHaveCount(1);
+      await expect(queue).toHaveAttribute("data-request-id", heldId);
+      await expect(body).toHaveValue(edited);
+      await expect(armButton).toBeDisabled();
+
+      await sidePanel.locator("#continue-edited-button").click();
+      expect(await waitForFixtureRequest(targetPage, request)).toMatchObject({ ok: true, status: 200 });
+      expect(server.requestsSnapshot).toMatchObject([{
+        method: "POST", path: "/api/same-tab-arm", bodyBytes: [...Buffer.from(edited)],
+      }]);
+      await server.expectRequestCountToRemain(1);
+      await expect(queue).toHaveCount(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("switches to a different tab after showing the effect on held traffic", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { context, server, sidePanel, targetPage } = harness;
+      const otherTab = await context.newPage();
+      await otherTab.goto(server.url("/?tab=second"));
+      await targetPage.bringToFront();
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      server.reset();
+
+      const original = "held on the first tab";
+      const first = await startFixtureRequest(targetPage, { url: "/api/first-tab", body: original });
+      const queue = sidePanel.locator(".queue-item");
+      await expect(queue.locator("strong")).toHaveText("/api/first-tab");
+      await sidePanel.locator("#body-editor").fill("unsent draft on the first tab");
+      await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
+
+      await otherTab.bringToFront();
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(otherTab.url());
+      await expect(sidePanel.locator("#tab-url")).toHaveText(targetPage.url());
+      const armButton = sidePanel.locator("#arm-button");
+      await expect(armButton).toHaveText("Switch to this tab");
+      const exitHint = sidePanel.locator("#session-exit-hint");
+      await expect(exitHint).toBeVisible();
+      await expect(exitHint).toContainText(/originals?/i);
+      await expect(exitHint).toContainText(/drafts?/i);
+      await server.expectRequestCountToRemain(0);
+
+      await armButton.click();
+      await expect(armButton).toHaveText("Armed");
+      await expect(armButton).toBeDisabled();
+      await expect(sidePanel.locator("#tab-url")).toHaveText(otherTab.url());
+      await expect(queue).toHaveCount(0);
+      expect(await waitForFixtureRequest(targetPage, first)).toMatchObject({ ok: true, status: 200 });
+      expect(server.requestsSnapshot).toMatchObject([{ path: "/api/first-tab", body: original }]);
+
+      const second = await startFixtureRequest(otherTab, { url: "/api/second-tab", body: "held on the second tab" });
+      await expect(queue.locator("strong")).toHaveText("/api/second-tab");
+      await server.expectRequestCountToRemain(1);
+      await continueUnchangedFromSidePanel(sidePanel);
+      expect(await waitForFixtureRequest(otherTab, second)).toMatchObject({ ok: true, status: 200 });
+      await server.expectRequestCountToRemain(2);
     } finally {
       await harness.close();
     }

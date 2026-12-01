@@ -12,7 +12,9 @@ import {
   type WorkerEvent,
 } from "../shared/types";
 import { getOrigin, headersToText, normalizeOrigins, parseHeaderText } from "../shared/utils";
+import { isExampleNote } from "../shared/example";
 import type { StoplightWasmApi } from "../shared/wasm";
+import { ExampleReceipt } from "./example-receipt";
 
 const CDP_PROTOCOL_VERSION = "1.3";
 const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
@@ -99,8 +101,10 @@ export class StoplightController {
   private pauseQueue: Promise<void> = Promise.resolve();
   private stateWrite: Promise<void> = Promise.resolve();
   private sessionGeneration = 0;
+  private detachIntent?: { tabId: number; reason: string };
   private armInFlight = false;
   private playAllInFlight = false;
+  private exampleReceipt?: ExampleReceipt;
 
   constructor(private readonly deps: ControllerDependencies) {}
 
@@ -115,6 +119,7 @@ export class StoplightController {
     return () => {
       this.subscribers.delete(listener);
       if (!this.subscribers.size && this.stopWatchingActiveTab) {
+        this.clearExampleReceipt();
         this.stopWatchingActiveTab();
         this.stopWatchingActiveTab = undefined;
         this.targetRefreshGeneration += 1;
@@ -175,13 +180,13 @@ export class StoplightController {
         await this.armActiveTab(command.expectedTabId, command.expectedTabUrl);
         return;
       case "detach":
-        await this.detach("canceled_by_user");
+        await this.detach("detached_from_panel");
         return;
       case "continueUnchanged":
         await this.continueRequest(command.requestId);
         return;
       case "continueRequest":
-        await this.continueRequest(command.requestId, command.headerText, command.bodyText);
+        await this.continueRequest(command.requestId, command.headerText, command.bodyText, command.confirmExample);
         return;
       case "continueAll":
         await this.continueAll();
@@ -244,6 +249,10 @@ export class StoplightController {
       this.emitError(
         "Arm target changed before arming. Review the shown target and try again.",
       );
+      return;
+    }
+
+    if (target.tab.id === this.state.tabId && this.state.debuggerStatus === "attached") {
       return;
     }
 
@@ -342,21 +351,40 @@ export class StoplightController {
   }
 
   async detach(reason: string): Promise<boolean> {
+    this.exampleReceipt?.finish(null);
     const tabId = this.state.tabId;
     if (!tabId) {
       this.sessionGeneration += 1;
       return true;
     }
 
+    const generation = this.sessionGeneration;
+    const intent = { tabId, reason };
+    this.detachIntent = intent;
     try {
       await this.deps.debuggerApi.detach({ tabId });
     } catch (error) {
+      if (generation !== this.sessionGeneration) {
+        return true;
+      }
       if (!isAlreadyDetached(error)) {
         this.emitError(`Could not detach: ${toErrorMessage(error)}. Retry Detach to release interception.`);
         return false;
       }
+    } finally {
+      if (this.detachIntent === intent) {
+        this.detachIntent = undefined;
+      }
     }
 
+    if (generation === this.sessionGeneration) {
+      await this.finishDetach(reason);
+    }
+    return true;
+  }
+
+  private async finishDetach(reason: string): Promise<void> {
+    this.clearExampleReceipt();
     this.sessionGeneration += 1;
     this.pauseQueue = Promise.resolve();
     this.pendingRequests.clear();
@@ -366,7 +394,6 @@ export class StoplightController {
       reason,
       timestampMs: this.now(),
     });
-    return true;
   }
 
   async handleDebuggerEvent(
@@ -374,8 +401,16 @@ export class StoplightController {
     method: string,
     params: unknown,
   ): Promise<void> {
-    if (method !== "Fetch.requestPaused" || source.tabId !== this.state.tabId
+    if (source.tabId !== this.state.tabId
       || !["attached", "arming"].includes(this.state.debuggerStatus)) {
+      return;
+    }
+
+    if (method !== "Fetch.requestPaused") {
+      const receipt = this.exampleReceipt;
+      if (receipt && receipt.session.tabId === source.tabId && receipt.session.sessionId === this.toSession(source).sessionId) {
+        await receipt.onNetworkEvent(method, params);
+      }
       return;
     }
 
@@ -441,19 +476,15 @@ export class StoplightController {
     source: chrome.debugger.Debuggee,
     reason: string,
   ): Promise<void> {
-    if (source.tabId !== this.state.tabId) {
+    if (source.tabId !== this.state.tabId || this.state.debuggerStatus === "detached") {
       return;
     }
 
-    this.sessionGeneration += 1;
-    this.pauseQueue = Promise.resolve();
-    this.pendingRequests.clear();
-    this.continuingRequests.clear();
-    await this.transition({
-      type: "debuggerDetached",
-      reason,
-      timestampMs: this.now(),
-    });
+    const intent = this.detachIntent;
+    const detachReason = reason === "canceled_by_user" && intent && intent.tabId === source.tabId
+      ? intent.reason
+      : reason;
+    await this.finishDetach(detachReason);
   }
 
   async updateAllowlist(origins: string[]): Promise<void> {
@@ -482,9 +513,10 @@ export class StoplightController {
     requestId: string,
     headerText?: string,
     bodyText?: string,
+    confirmExample = false,
   ): Promise<void> {
     const generation = this.sessionGeneration;
-    const continued = await this.dispatchContinue(requestId, headerText, bodyText);
+    const continued = await this.dispatchContinue(requestId, headerText, bodyText, confirmExample);
     if (!continued || generation !== this.sessionGeneration) {
       return;
     }
@@ -538,6 +570,7 @@ export class StoplightController {
     requestId: string,
     headerText?: string,
     bodyText?: string,
+    confirmExample = false,
   ): Promise<boolean> {
     const pending = this.pendingRequests.get(requestId);
     if (this.continuingRequests.has(requestId)) {
@@ -555,6 +588,7 @@ export class StoplightController {
       return false;
     }
 
+    let receipt: ExampleReceipt | undefined;
     try {
       this.continuingRequests.set(requestId, generation);
       if (!hasDraft) {
@@ -574,6 +608,9 @@ export class StoplightController {
         };
         const command = this.deps.wasm.buildContinuePayload(input);
         const postData = bodyText === "" ? "" : command.postDataBase64;
+        if (confirmExample && this.subscribers.size && isExampleNote(this.state.tabUrl, pending.request)) {
+          receipt = this.startExampleReceipt(pending);
+        }
         await this.deps.debuggerApi.sendCommand(pending.session, "Fetch.continueRequest", {
           requestId: command.requestId,
           headers: command.headers,
@@ -584,8 +621,10 @@ export class StoplightController {
         return false;
       }
       this.pendingRequests.delete(requestId);
+      receipt?.didContinue();
       return true;
     } catch (error) {
+      receipt?.finish(null);
       this.emitError(toErrorMessage(error));
       return false;
     } finally {
@@ -593,6 +632,35 @@ export class StoplightController {
         this.continuingRequests.delete(requestId);
       }
     }
+  }
+
+  private startExampleReceipt({ request, session }: PendingRequest): ExampleReceipt | undefined {
+    const { id, networkId, url } = request;
+    const pageUrl = this.state.tabUrl;
+    const report = (title: string | null) => {
+      this.exampleReceipt = undefined;
+      for (const subscriber of this.subscribers) {
+        subscriber({ type: "exampleReceipt", requestId: id, tabId: session.tabId, title });
+      }
+    };
+    this.exampleReceipt?.finish(null);
+    if (!networkId) {
+      report(null);
+      return undefined;
+    }
+    const receipt = new ExampleReceipt(
+      session, networkId, url,
+      async () => (await this.deps.tabsApi.get(session.tabId))?.url === pageUrl,
+      () => this.deps.debuggerApi.sendCommand(session, "Network.getResponseBody", { requestId: networkId }),
+      report,
+    );
+    this.exampleReceipt = receipt;
+    return receipt;
+  }
+
+  private clearExampleReceipt(): void {
+    this.exampleReceipt?.dispose();
+    this.exampleReceipt = undefined;
   }
 
   private async resolvePostData(

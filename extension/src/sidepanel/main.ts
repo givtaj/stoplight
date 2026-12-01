@@ -3,6 +3,7 @@ import "./styles.css";
 import { EMPTY_SESSION_STATE, PORT_NAME, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
 import { normalizeOrigins, parseHeaderText, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
+import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
 type DraftState = {
   headerText: string;
@@ -18,11 +19,17 @@ const appRoot = root;
 appRoot.innerHTML = `
   <div class="shell">
     <header class="masthead">
-      <div class="brand">
-        <img class="signal-mark" src="assets/stoplight-32.png" srcset="assets/stoplight-48.png 1.5x, assets/stoplight-128.png 4x" width="32" height="32" alt="">
-        <h1>Stoplight</h1>
+      <div class="masthead-row">
+        <div class="brand">
+          <img class="signal-mark" src="assets/stoplight-32.png" srcset="assets/stoplight-48.png 1.5x, assets/stoplight-128.png 4x" width="32" height="32" alt="">
+          <h1>Stoplight</h1>
+        </div>
+        <div class="session-controls">
+          <span id="status-pill" class="status-pill idle" role="status" aria-label="Debugger status">idle</span>
+          <button id="detach-button" class="button secondary">Detach</button>
+        </div>
       </div>
-      <span id="status-pill" class="status-pill idle" role="status" aria-label="Debugger status">idle</span>
+      <p id="session-exit-hint" class="hint session-exit-hint" hidden></p>
     </header>
 
     <section class="target-panel" aria-labelledby="target-label">
@@ -38,9 +45,9 @@ appRoot.innerHTML = `
         <span id="tab-url"></span>
       </div>
       <div class="target-actions">
-        <button id="arm-button" class="button primary"><span class="arm-icon" aria-hidden="true"></span>Arm Current Tab</button>
-        <button id="detach-button" class="button secondary">Detach</button>
+        <button id="arm-button" class="button primary"><span class="arm-icon" aria-hidden="true"></span><span id="arm-button-label">Arm Current Tab</span></button>
       </div>
+      <p id="panel-close-hint" class="hint session-hints" hidden>Closing this panel keeps interception active.</p>
       <div id="banner" class="banner hidden" role="alert"></div>
       <details id="origin-settings" class="disclosure origin-settings">
         <summary>Origin allowlist <span id="allowlist-count" class="origin-count">0 origins</span></summary>
@@ -60,19 +67,19 @@ appRoot.innerHTML = `
             <h2 id="queue-heading">Queue</h2>
             <span id="paused-count" class="count">0</span>
           </div>
-          <button id="play-all-button" class="button batch">Play All Originals</button>
+          <button id="play-all-button" class="button batch" aria-describedby="queue-hint">Play All Originals</button>
         </div>
         <div class="phase">
           <span id="request-phase" class="phase-label">idle</span>
           <span id="phase-detail"></span>
         </div>
+        <p id="example-receipt" class="example-receipt" role="status" hidden></p>
         <div id="queue-list" class="queue-list"></div>
         <p id="queue-hint" class="hint queue-hint" hidden>Play All sends originals in order and discards drafts.</p>
       </section>
 
       <section class="panel detail-panel" aria-label="Request detail" hidden>
         <div class="detail-head">
-          <p class="section-label">Request detail</p>
           <h2 id="detail-title">Select a paused request</h2>
           <div id="detail-meta" class="detail-meta"></div>
         </div>
@@ -88,6 +95,10 @@ appRoot.innerHTML = `
             <textarea id="headers-editor" aria-label="Raw headers" rows="4" spellcheck="false"></textarea>
           </details>
           <p id="diff-summary" class="diff-summary">No request selected.</p>
+          <label id="example-confirm-label" class="example-confirm" hidden>
+            <input id="example-confirm" type="checkbox">
+            Show the saved title from TestYard’s POST reply
+          </label>
         </div>
         <div class="detail-actions">
           <button id="continue-unchanged-button" class="button secondary">Continue Unchanged</button>
@@ -95,16 +106,30 @@ appRoot.innerHTML = `
         </div>
       </section>
     </main>
+    <details class="disclosure example-guide">
+      <summary>Try an example edit</summary>
+      <ol>
+        <li>Open <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">TestYard Notes</a>. Choose <strong>Quick login (demo account)</strong> if prompted. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
+        <li>On the website, type <code>Red light</code> in <strong>Title</strong> and choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only the title to <code>Green light</code>.</li>
+        <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue. Choose <strong>Continue Unchanged</strong> for the refresh GET, then <strong>Detach</strong>.</li>
+      </ol>
+    </details>
   </div>
 `;
 
 const refs = {
   armButton: query<HTMLButtonElement>("#arm-button"),
+  armButtonLabel: query<HTMLSpanElement>("#arm-button-label"),
   detachButton: query<HTMLButtonElement>("#detach-button"),
+  sessionExitHint: query<HTMLParagraphElement>("#session-exit-hint"),
+  panelCloseHint: query<HTMLParagraphElement>("#panel-close-hint"),
   saveAllowlistButton: query<HTMLButtonElement>("#save-allowlist-button"),
   playAllButton: query<HTMLButtonElement>("#play-all-button"),
   sessionContext: query<HTMLElement>("#session-context"),
   detailPanel: query<HTMLElement>(".detail-panel"),
+  exampleConfirmLabel: query<HTMLLabelElement>("#example-confirm-label"),
+  exampleConfirm: query<HTMLInputElement>("#example-confirm"),
+  exampleReceipt: query<HTMLParagraphElement>("#example-receipt"),
   queueHint: query<HTMLElement>("#queue-hint"),
   payloadField: query<HTMLElement>("#payload-field"),
   tabTitle: query<HTMLElement>("#tab-title"),
@@ -134,6 +159,8 @@ const refs = {
 let wasmApi: StoplightWasmApi | null = null;
 let state: SessionState = EMPTY_SESSION_STATE;
 let selectedRequestId: string | null = null;
+let confirmableRequestId: string | null = null;
+let expectedReceipt: { requestId: string; tabId: number } | null = null;
 const drafts = new Map<string, DraftState>();
 let port: chrome.runtime.Port | null = null;
 let reconnectTimerId: number | null = null;
@@ -174,11 +201,18 @@ refs.continueEditedButton.addEventListener("click", () => {
   }
 
   const draft = ensureDraft(request);
+  const confirmExample = refs.exampleConfirm.checked && confirmableRequestId === request.id;
+  if (confirmExample && state.tabId !== null) {
+    expectedReceipt = { requestId: request.id, tabId: state.tabId };
+    refs.exampleReceipt.textContent = "Waiting for TestYard’s reply to the note POST…";
+    refs.exampleReceipt.hidden = false;
+  }
   send({
     type: "continueRequest",
     requestId: request.id,
     headerText: draft.headerText,
     bodyText: draft.bodyText,
+    confirmExample,
   });
 });
 
@@ -241,12 +275,25 @@ function connectPort(): void {
       if (event.type === "state") {
         reconnectAttempts = 0;
         state = event.state;
+        if (expectedReceipt && (state.tabId !== expectedReceipt.tabId || state.debuggerStatus === "detached")) {
+          clearExampleReceipt();
+        }
         reconcileDrafts();
         hideBanner();
         render();
         return;
       }
 
+      if (event.type === "exampleReceipt") {
+        if (expectedReceipt?.requestId === event.requestId && expectedReceipt.tabId === event.tabId) {
+          refs.exampleReceipt.textContent = event.title === null
+            ? "Saved title unavailable. Check the result on TestYard. If a refresh GET is held, choose Continue Unchanged."
+            : `TestYard saved “${event.title}” (POST /api/notes · HTTP 201).`;
+        }
+        return;
+      }
+
+      if (state.queue.some((request) => request.id === expectedReceipt?.requestId)) clearExampleReceipt();
       showBanner(event.message);
     });
 
@@ -267,6 +314,7 @@ function connectPort(): void {
 }
 
 function scheduleReconnect(message?: string | null): void {
+  clearExampleReceipt();
   if (reconnectTimerId !== null) {
     return;
   }
@@ -291,18 +339,29 @@ function render(): void {
     "Click the toolbar action on the page you want to inspect, then arm the tab.";
   refs.pausedCount.textContent = String(state.queue.length);
   renderArmTarget();
-  const sameTarget = state.tabId === state.armTarget.tabId && state.tabUrl === state.armTarget.tabUrl;
-  const attachedHere = state.debuggerStatus === "attached" && sameTarget;
-  refs.sessionContext.hidden = !state.tabId || sameTarget;
+  const sameTab = state.tabId !== null && state.tabId === state.armTarget.tabId;
+  const hasSession = state.tabId !== null && state.debuggerStatus !== "idle" && state.debuggerStatus !== "detached";
+  const attachedHere = state.debuggerStatus === "attached" && sameTab;
+  const switching = hasSession && !sameTab && state.armTarget.status === "ready";
+  refs.sessionContext.hidden = state.tabId === null || (sameTab && state.tabUrl === state.armTarget.tabUrl);
+  refs.armButtonLabel.textContent = attachedHere ? "Armed" : switching ? "Switch to this tab" : "Arm Current Tab";
   refs.armButton.classList.toggle("primary", !attachedHere);
   refs.armButton.classList.toggle("secondary", attachedHere);
   refs.allowlistCount.textContent = `${state.originAllowlist.length} origin${state.originAllowlist.length === 1 ? "" : "s"}`;
   refs.statusPill.textContent = state.debuggerStatus;
   refs.statusPill.className = `status-pill ${state.debuggerStatus}`;
 
-  refs.armButton.disabled = state.debuggerStatus === "arming" || state.armTarget.status !== "ready";
-  refs.detachButton.disabled = !state.tabId;
+  refs.armButton.disabled = attachedHere || state.debuggerStatus === "arming" || state.armTarget.status !== "ready";
+  refs.detachButton.disabled = !hasSession;
   refs.playAllButton.disabled = state.queue.length === 0;
+  const heldOnExit = hasSession && state.queue.length > 0;
+  refs.sessionExitHint.hidden = !heldOnExit;
+  refs.sessionExitHint.textContent = switching
+    ? "Switching or detaching may send originals and discards drafts."
+    : "Detaching may send originals and discards drafts.";
+  refs.panelCloseHint.hidden = state.debuggerStatus !== "attached";
+  setExitDescription(refs.armButton, heldOnExit && !refs.armButton.disabled);
+  setExitDescription(refs.detachButton, heldOnExit);
 
   if (document.activeElement !== refs.allowlistInput) {
     refs.allowlistInput.value = state.originAllowlist.join("\n");
@@ -351,6 +410,14 @@ function renderArmTarget(): void {
   refs.armTargetStatus.className = `target-status ${state.armTarget.status}`;
 }
 
+function setExitDescription(button: HTMLButtonElement, showWarning: boolean): void {
+  if (showWarning) {
+    button.setAttribute("aria-describedby", refs.sessionExitHint.id);
+  } else {
+    button.removeAttribute("aria-describedby");
+  }
+}
+
 function renderRequestPhase(): void {
   const phase = requestPhaseView();
   refs.requestPhase.textContent = phase.label;
@@ -360,6 +427,13 @@ function renderRequestPhase(): void {
 
 function renderDetail(): void {
   const request = getSelectedRequest();
+  const exampleId = request && isExampleNote(state.tabUrl, request) ? request.id : null;
+  if (exampleId !== confirmableRequestId) {
+    refs.exampleConfirm.checked = false;
+    confirmableRequestId = exampleId;
+    if (exampleId && expectedReceipt?.requestId !== exampleId) clearExampleReceipt();
+  }
+  refs.exampleConfirmLabel.hidden = !exampleId;
   refs.detailPanel.hidden = !request;
   const preflightMethod = request && corsPreflightMethod(request);
   refs.preflightHint.hidden = !preflightMethod;
@@ -457,10 +531,8 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
   if (state.debuggerStatus === "detached") {
     return {
       label: "detached",
-      detail: state.detachedReason
-        ? `Detached: ${state.detachedReason}. Re-arm a website tab to intercept again.`
-        : "Detached. Re-arm a website tab to intercept again.",
-      tone: "risk",
+      detail: detachedPhaseDetail(state.detachedReason),
+      tone: state.detachedReason === "detached_from_panel" ? "muted" : "risk",
     };
   }
 
@@ -474,15 +546,28 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
 
   const selectedRequest = getSelectedRequest();
   if (selectedRequest) {
+    const path = requestPathLabel(selectedRequest.url).split("?", 1)[0];
+    const requestLabel = `${selectedRequest.method} ${path}`;
     const diff = computeDraftDiff(selectedRequest);
+    if (isExampleNote(state.tabUrl, selectedRequest)) {
+      return diff?.hasChanges
+        ? { label: "edited, held", detail: "Select Show the saved title, then choose Continue Edited to see TestYard’s reply here.", tone: "warn" }
+        : { label: "held", detail: "Change the title from Red light to Green light in Body payload below.", tone: "warn" };
+    }
     if (diff?.hasChanges) {
       return {
         label: "edited, held",
-        detail:
-          "Your edits are still held. Continue Edited sends this draft.",
+        detail: `${requestLabel} is still held. Choose Continue Edited to send your draft.`,
         tone: "warn",
       };
     }
+    return {
+      label: "held",
+      detail: diff
+        ? `${requestLabel} is held. Choose Continue Unchanged to send it as-is.`
+        : `${requestLabel} is held. Review the draft before sending.`,
+      tone: "warn",
+    };
   }
 
   if (state.queue.length > 0) {
@@ -504,7 +589,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     case "waiting":
       return {
         label: "waiting",
-        detail: "Trigger a Fetch or XHR request from the armed tab.",
+        detail: "Use the armed page to trigger a Fetch or XHR, such as saving a note. If the API uses another origin, add it to the Origin allowlist first.",
         tone: "ok",
       };
     case "forwarded":
@@ -544,6 +629,23 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
   }
 }
 
+function detachedPhaseDetail(reason: string | null): string {
+  switch (reason) {
+    case "detached_from_panel":
+      return "Interception stopped. Arm a tab to start again.";
+    case "canceled_by_user":
+      return "Chrome ended interception. Arm a tab to intercept again.";
+    case "target_closed":
+      return "The armed tab closed. Arm a tab to intercept again.";
+    case "replaced_by_new_session":
+      return "The previous session ended. Arm a tab to intercept again.";
+    case "The extension worker restarted. Re-arm the tab to continue intercepting.":
+      return "Stoplight restarted. Arm a tab to intercept again.";
+    default:
+      return "Interception ended. Arm a tab to intercept again.";
+  }
+}
+
 function reconcileDrafts(): void {
   const activeIds = new Set(state.queue.map((request) => request.id));
   for (const requestId of Array.from(drafts.keys())) {
@@ -559,6 +661,12 @@ function reconcileDrafts(): void {
 
 function getSelectedRequest(): RequestRecord | null {
   return state.queue.find((request) => request.id === selectedRequestId) ?? null;
+}
+
+function clearExampleReceipt(): void {
+  expectedReceipt = null;
+  refs.exampleReceipt.hidden = true;
+  refs.exampleReceipt.textContent = "";
 }
 
 function ensureDraft(request: RequestRecord): DraftState {

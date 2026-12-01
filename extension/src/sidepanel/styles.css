@@ -18,6 +18,7 @@
 }
 
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; scroll-padding-top: var(--masthead-height); --masthead-height: 58px; }
 body { margin: 0; }
 button, textarea { font: inherit; }
 button, summary { -webkit-tap-highlight-color: transparent; }
@@ -35,13 +36,17 @@ button:disabled { cursor: default; }
   padding: 0 12px 20px;
 }
 
-.masthead, .brand, .section-top, .panel-head, .heading-group,
+.masthead-row, .session-controls, .brand, .section-top, .panel-head, .heading-group,
 .target-actions, .detail-actions, .detail-meta, .phase, .button, summary {
   display: flex;
   align-items: center;
 }
-.masthead, .section-top, .panel-head { justify-content: space-between; }
-.masthead { min-height: 58px; gap: 12px; padding: 0 2px; }
+.masthead-row, .section-top, .panel-head { justify-content: space-between; }
+/* The editor can collapse between pointer-down and pointer-up. Keep the
+   session exit at the same viewport coordinates throughout that transition. */
+.masthead { position: sticky; top: 0; z-index: 1; background: var(--canvas); }
+.masthead-row { min-height: var(--masthead-height); gap: 8px; padding: 0 2px; }
+.session-controls { gap: 8px; }
 .brand { gap: 6px; }
 .brand h1 { font-size: 23px; font-weight: 750; letter-spacing: -.65px; }
 .signal-mark { display: block; flex: none; }
@@ -92,6 +97,8 @@ button:disabled { cursor: default; }
 .session-context { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--amber); }
 .session-context > * { display: block; overflow-wrap: anywhere; }
 .target-actions { gap: 8px; margin: 12px 0; }
+.session-hints { margin-bottom: 6px; }
+.session-exit-hint { padding: 0 2px 6px; color: var(--amber); }
 .button {
   justify-content: center;
   gap: 7px;
@@ -122,6 +129,15 @@ button:disabled { cursor: default; }
 .notice { margin: 0 14px 10px; color: #f7dfb8; border-color: #dba75e; background: #302a20; }
 
 .disclosure { min-width: 0; }
+.example-guide { margin: 8px 2px 0; }
+.example-guide ol { margin: 0; padding: 2px 6px 6px 24px; color: var(--muted); font-size: 13px; }
+.example-guide li + li { margin-top: 6px; }
+.example-guide code { font: 12px/1.45 var(--mono); color: var(--text); }
+.example-guide a { color: var(--mint); }
+.example-guide a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.example-confirm { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
+.example-confirm input { accent-color: var(--mint); }
+.example-receipt { padding: 6px 0; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
 summary { gap: 7px; min-height: 34px; cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; }
 summary::-webkit-details-marker { display: none; }
 summary::before {
@@ -221,13 +237,15 @@ textarea:disabled { color: var(--muted); border-color: var(--soft-line); }
 
 @media (min-width: 760px) {
   .shell { padding: 0 20px 24px; }
-  .masthead { min-height: 65px; }
+  html { --masthead-height: 65px; }
   .workspace:has(.detail-panel:not([hidden])) { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); }
   .queue-list { max-height: 55vh; }
 }
 
 @media (max-width: 759px) and (max-height: 750px) {
-  .masthead { min-height: 46px; }
+  /* Continue Unchanged already releases the only queued original. */
+  .queue-panel:has(.queue-item:only-child) :is(.batch, .queue-hint) { display: none; }
+  html { --masthead-height: 46px; }
   .target-panel { padding-top: 10px; }
   .target-actions { margin-block: 8px; }
   .workspace { margin-top: 8px; gap: 8px; }

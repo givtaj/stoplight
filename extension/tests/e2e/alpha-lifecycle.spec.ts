@@ -80,6 +80,27 @@ async function assertRearmWorks(panel: Page, target: Page, origin: string): Prom
 }
 
 test.describe("Developer alpha lifecycle and retention", () => {
+  test("closing the armed panel leaves requests held until the panel is reopened", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    const { context, extensionId, sidePanel, targetPage, server } = harness;
+    try {
+      await arm(sidePanel, targetPage, server.origin);
+      await expect(sidePanel.locator("#panel-close-hint")).toBeVisible();
+      await expect(sidePanel.locator("#panel-close-hint")).toContainText("keeps interception active");
+      await sidePanel.close();
+      const request = await startFixtureRequest(targetPage, { url: "/api/closed-panel", body: "held original" });
+      const reopened = await openPanel(context, extensionId);
+      await expect(reopened.locator("#status-pill")).toHaveText("attached");
+      await expect(reopened.locator("#body-editor")).toHaveValue("held original");
+      await server.expectRequestCountToRemain(0);
+      await continueUnchangedFromSidePanel(reopened);
+      expect(await waitForFixtureRequest(targetPage, request)).toMatchObject({ ok: true, status: 200 });
+      await server.expectRequestCountToRemain(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("B8/B9 detach settles held traffic, clears captured payloads and permits rearm", async ({}, testInfo) => {
     const harness = await launchStoplightHarness(testInfo);
     const { context, sidePanel, targetPage, server } = harness;
@@ -107,6 +128,8 @@ test.describe("Developer alpha lifecycle and retention", () => {
 
       await sidePanel.locator("#detach-button").click();
       await waitForText(sidePanel, "#status-pill", "detached");
+      await expect(sidePanel.locator("#phase-detail")).toContainText("Interception stopped.");
+      await expect(sidePanel.locator("#detach-button")).toBeDisabled();
       const outcome = await waitForFixtureRequest(targetPage, key);
       expect(outcome).toMatchObject({ ok: true, status: 200 });
       const receipt = await server.waitForRequest((request) => request.path === "/api/explicit-detach");
@@ -161,6 +184,7 @@ test.describe("Developer alpha lifecycle and retention", () => {
       await expect.poll(async () => (await cdp.send("Target.getTargets")).targetInfos
         .some((target) => target.targetId === closedTargetId)).toBe(false);
       await waitForText(sidePanel, "#status-pill", "detached");
+      await expect(sidePanel.locator("#phase-detail")).toContainText("The armed tab closed.");
       await expect(sidePanel.locator(".queue-item")).toHaveCount(0);
       const afterClose = await readStorage(sidePanel);
       expect(JSON.stringify(afterClose)).not.toContain(SYNTHETIC_BODY);

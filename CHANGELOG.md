@@ -4,10 +4,21 @@ All notable changes to this project should be recorded in this file.
 
 The format is based on Keep a Changelog, adapted for the current pre-release phase.
 
-## Unreleased
+## [Unreleased]
+
+- **Detach** stays beside the debugger status at the top of the panel when the request editor closes. You can click it and reload the website immediately.
+- A guide in the side panel walks through an edited note and its list refresh. The [local order demo](demo/README.md) shows the original status beside the status the server received. The [request guide](docs/request-support.md) covers editable payloads, inspect-only traffic and an empty queue.
+- During the Notes example you can ask Stoplight to display the saved title from TestYard’s creation response. The title stays visible while you release the list refresh.
+- Arming an already armed tab preserves its held requests and unsent drafts. The panel shows **Armed** on that tab and **Switch to this tab** for another available target.
+- The panel names the selected held request, explains the effects of switching, detaching, and closing the panel, and displays a plain-language reason when interception ends.
+
+## [0.1.0-alpha.4] - 2026-11-28
+
+### First Chrome Web Store release
+
+- Stoplight now installs directly from the [Chrome Web Store](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk). In a fresh store installation, changing a note’s title in a paused request changed the title TestYard saved and displayed after reload. [Release notes and screenshots](docs/release/release-status.md#first-chrome-web-store-release)
 
 - The target selector now follows tab changes only while a Stoplight panel is connected. The extension's content security policy restricts its own network connections to packaged resources.
-
 - The side panel brings the held request, body editor and Continue actions together at narrow widths. Origin settings and raw headers expand on demand. Stoplight now has a matching panel and toolbar icon.
 - Equal-length body replacements now read **Body edited**. An unavailable body preview has an explicit message in place of a blank editor.
 

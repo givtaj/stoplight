@@ -10,7 +10,8 @@ Lightweight implementation tracker for the work defined in [PLAN.md](./PLAN.md).
 
 ## Current Snapshot
 
-- Last updated on 25 November 2026.
+- Last updated on 1 December 2026.
+- The first [Chrome Web Store release](docs/release/release-status.md#first-chrome-web-store-release) is live at `0.1.0-alpha.4`. A fresh store install passed the edited-note test on TestYard.
 - [v0.1.0-alpha.2](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.2) ships the CORS preflight label and follow-up method guidance. The public ZIP passed fresh installation, edited delivery on PlayLab, detach and removal. The receipt includes the verified upgrade and rollback procedure. [Alpha.2 verification](docs/release/alpha.2-verification.md)
 - Other chats share this checkout; preserve unrelated local work and raw verification receipts.
 
@@ -40,14 +41,56 @@ Lightweight implementation tracker for the work defined in [PLAN.md](./PLAN.md).
 
 ## In Progress
 
-Alpha.2 release verification is complete. First-time human pilot feedback remains open.
+First-time tester feedback on the unpacked alpha.2 remains deferred.
 
 ## Next Up
 
 - [ ] Broaden browser/OS coverage after the first developer alpha.
-- [ ] Prepare Chrome Web Store submission and marketing screenshots separately.
+- [x] Prepare [Chrome Web Store screenshots](docs/store/chrome-web-store-copy.md#screenshot-upload-order) for the refreshed interface.
+- [x] Build the [Chrome Web Store upload ZIP](outputs/chrome-web-store-draft/stoplight-v0.1.0-alpha.3.zip) and prepare the [listing fields, icon and screenshots](outputs/chrome-web-store-draft/listing/fields.json).
+- [x] Publish the approved alpha.4 listing and verify installation from the Chrome Web Store.
 
 ## Log
+
+### 2026-12-01 — Reload immediately after Detach
+
+- Two of three fresh-profile trials on the public Notes site reproduced the timeout. Releasing the refresh GET collapsed the editor and moved **Detach** out from under the pointer. The reload completed, but Stoplight was still attached and held the new page’s health and notes requests.
+- Moved **Detach** and its held-request warning into the pinned panel header. The [browser regression](extension/tests/e2e/alpha-core.spec.ts) holds the pointer at the same viewport coordinates across the editor collapse, clicks, and immediately reloads. A second case detaches while the refresh GET is still held.
+- With the fix, all three new public-site trials hit **Detach** in the same position in the 360 × 785 docked panel. Reload started within 0–6 ms of the click, and all three pages showed one saved **Green light** note. Ten more fresh profiles passed against the local receiver, five with the GET released and five with it still held.
+
+### 2026-12-01 — First edit and receiver confirmation
+
+- A fresh-profile run of the public Notes example exposed two sticking points. The held POST suggested sending the original, and the refresh GET replaced the editor before the user could see which title was saved. The local build now guides the title edit and offers an optional read of the POST’s creation response.
+- In a 360 × 785 native Chrome side panel, TestYard’s HTTP 201 reply confirmed **Green light** while the GET was still held. An immediate reload check timed out, then reopening TestYard in the same profile showed one saved **Green light** note. The initial browser regression checked a title normalized by the receiver and waited for confirmed detach before reload.
+- Added the Notes walkthrough to the side panel and separate-origin guidance to the empty queue. The README now leads into everyday usage and a [request support guide](docs/request-support.md) before developer installation details.
+- In the [local order demo](demo/README.md), Chrome held the POST with zero server receipts. After **Continue Edited**, the server recorded one order with the edited status and the page showed both values. The demo fit a 360-pixel viewport without horizontal scrolling.
+- The initial walkthrough passed 25 Rust tests, 47 extension unit tests and 45 browser tests. After adding the optional saved-title check, the production build, TypeScript check, all 66 extension unit tests and all 45 browser tests passed.
+
+### 2026-11-30 — Session controls and first-run guidance
+
+- Fixed repeat Arm in the panel and controller. A local Chrome receiver observed zero deliveries after the second click with a draft held, then received the edited payload exactly once after **Continue Edited**. [Regression test](extension/tests/e2e/stoplight.spec.ts)
+- Updated guidance for switching, closing the panel, and detaching. In the local Notes walkthrough, the panel identified the held refresh GET and the edited title persisted after detach and reload. [Walkthrough test](extension/tests/e2e/alpha-core.spec.ts)
+- All 25 Rust tests, 47 extension unit tests, and 45 browser tests passed. A separate 360-pixel docked-panel check in Chrome for Testing 158 confirmed that a second Arm click preserved the draft and the synthetic receiver got zero POSTs for 750 ms, then one edited POST after explicit continuation.
+
+### 2026-11-28 — First Chrome Web Store release
+
+- Published the approved alpha.4 package manually. The public listing displayed `0.1.0-alpha.4` and **Add to Chrome**. Verified an edited note persisted after reloading TestYard with Stoplight detached. [Store release and test evidence](docs/release/release-status.md#first-chrome-web-store-release)
+- The uploaded ZIP (`0.1.0.4` in the manifest) came from source commit `dce6ab14e6edba0de3e31efb56585c2222717855`. Its SHA-256 was `ca93707363337557cce83086879c95b05e5c444f8b8169ae05a156c7612d13c7`.
+
+### 2026-11-25 — Store candidate packaged
+
+- Packaged the refreshed interface from isolated source snapshot `9be6a0c`. Verified the archive checksum, all 17 file hashes, the listing icon and the three ordered screenshots. [Package receipt](outputs/chrome-web-store-draft/package-receipt.json)
+- The extracted ZIP passed all 38 browser tests. The local fixture received the edited PATCH, the OPTIONS preflight and the follow-up POST from Chrome's docked side panel. [Verification receipt](outputs/chrome-web-store-draft/verification.json)
+
+### 2026-11-25 — Chrome Web Store screenshots
+
+- Captured the native panel while reviewing a tab, editing a held PATCH and handling an OPTIONS preflight. The local fixture received the edited PATCH and the subsequent cross-origin POST. [Store images and listing order](docs/store/chrome-web-store-copy.md#screenshot-upload-order)
+
+### 2026-11-25 — Side-panel visual refresh
+
+- At a 400 × 800 panel size, the first held request moved from y=1162 to y=326. The body editor and both Continue controls now fit in view. Checked keyboard access to the queue, raw headers and origin settings, and confirmed delivery of an edited request after a CORS preflight.
+- In Chrome for Testing's native 360 × 709 side panel on macOS, both Continue buttons were fully visible without scrolling. The local fixture received the edited POST and detaching cleared the queue.
+- The production build, typecheck, 25 Rust tests, 37 extension unit tests and 38 browser cases passed. The reload test now waits for Chrome to expose the worker before observing its replacement. It passed three additional runs in separate profiles.
 
 ### 2026-11-25 — Alpha.2 published
 

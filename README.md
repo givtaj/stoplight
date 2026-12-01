@@ -1,12 +1,56 @@
 # Stoplight
 
-Stoplight is a Chrome MV3 extension for manually pausing, inspecting, editing, and continuing API requests from one active tab at a time.
+Stoplight lets you pause an outgoing API request in a Chrome tab, inspect its headers and body, and choose what the website sends.
 
-It uses a thin TypeScript extension shell for Chrome APIs and UI, with a Rust/WASM core for request normalization, body handling, diffing, and session-state reduction.
+🚦 **[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [First Chrome Web Store release, v0.1.0-alpha.4](docs/release/release-status.md#first-chrome-web-store-release)
+
+Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Debugger API to hold requests until you continue them or detach. [Permissions](docs/store/chrome-web-store-copy.md#permission-explanation) · [Data handling](docs/privacy/data-handling.md)
+
+## Try it with a note
+
+Make the website save **Green light** even though you typed **Red light**. This exercise runs in Chrome with the store extension. If you have the repository and Node.js, you can also try the [local order demo](demo/README.md) and watch the server receive your edit.
+
+1. Open [TestYard Notes](https://testyard.onrender.com/practice/notes) and choose **Quick login (demo account)** if prompted.
+2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows TestYard, then choose **Arm Current Tab**.
+3. Enter `Red light` in the website’s **Title** field and choose **Add note**. Stoplight holds the outgoing `POST /api/notes`.
+4. With the POST selected in Stoplight, change only the JSON `title` to `Green light` and choose **Continue Edited**. The page's title field can still show `Red light` while it waits for its list to refresh.
+5. The site requests its list with `GET /api/notes`. Stoplight selects this request automatically if it is next in the queue. Choose **Continue Unchanged** for that GET. The site now shows the **Green light** note.
+6. Choose **Detach** and reload TestYard. The saved note still reads **Green light**. [Held request screenshot](docs/screenshots/alpha.4/01-held-edit.jpg) · [Saved note after reload](docs/screenshots/alpha.4/02-after-reload.jpg)
+
+**Using a local build?** At step 4, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. You can read the title returned by TestYard in the panel while the refresh GET is still held.
+
+## Usage
+
+Open Stoplight on the page you want to inspect. Review the URL under **Arm target**, choose **Arm Current Tab**, and trigger a new Fetch or XHR request on the page. Select a held request to inspect its headers and body.
+
+- **Continue Edited** sends the selected draft. Check the result on the website or at the receiving server.
+- **Continue Unchanged** sends the selected original. **Play All Originals** sends every queued original in order and discards its draft.
+- **Detach** ends interception. Detaching or switching to a different tab discards drafts and can release held originals. Closing the panel leaves interception active and clears the panel’s drafts.
+
+### Origin allowlist and missing requests
+
+A new site starts with its page origin on the allowlist. If the API uses another origin, add its scheme, hostname and port under **Origin allowlist**, choose **Save Allowlist**, then repeat the action. If Chrome pauses a **CORS preflight**, choose **Continue Unchanged** and look for the actual request. [Troubleshoot a missing request](docs/request-support.md#why-is-my-request-missing)
+
+## v0.1 Limits
+
+See [Which requests can I edit?](docs/request-support.md) for a request-by-request guide with examples for editable text, inspect-only uploads and traffic that passes through.
+
+- Chrome-only, MV3-only.
+- Single active tab only.
+- Review the website target shown by the panel before arming. Known unsupported URLs are rejected before attachment. If Chrome initially hides the URL, Stoplight validates it after the requested attachment and before enabling interception.
+- Manual interception only, with no presets or automation.
+- Request editing is outgoing-only.
+- Responses are not editable.
+- A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.
+- DevTools behavior depends on Chrome: in the tested Chrome 156 session it coexisted with Stoplight and continuation still worked. If Chrome detaches the debugger, Stoplight displays the detached state.
+
+## Feedback
+
+Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stoplight/issues). Include the alpha version, Chrome/OS versions, expected and actual results, and a small synthetic example. Remove authorization headers, cookies, tokens, personal data and real request bodies from reports and screenshots.
 
 ## Install the Developer Alpha
 
-Install the unpacked Chrome extension from the [v0.1.0-alpha.2 release](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.2). Updates are manual. The [release status](docs/release/release-status.md) links to verification results for each version.
+For the older unpacked developer alpha, use the [v0.1.0-alpha.2 GitHub release](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.2). This ZIP uses manual updates.
 
 1. Download `stoplight-v0.1.0-alpha.2.zip` and `SHA256SUMS` from the release's **Assets**. The GitHub source archives are for building, not installing.
 2. On macOS, run `shasum -a 256 -c SHA256SUMS` in the download directory and require an `OK` result before loading the extension.
@@ -17,8 +61,6 @@ Install the unpacked Chrome extension from the [v0.1.0-alpha.2 release](https://
 
 The release receipt records the tested Chrome version and operating system. Chrome 118 is the API minimum; other versions and operating systems are unverified unless listed in that receipt.
 
-Chrome shows a debugger warning because Stoplight uses the Debugger API to pause and continue requests in the tab you arm. Review the [five permission explanations](docs/store/chrome-web-store-copy.md#permission-explanation) and [data handling](docs/privacy/data-handling.md) before arming a session.
-
 ## Build Prerequisites
 
 - Chrome 118 or newer.
@@ -27,6 +69,8 @@ Chrome shows a debugger warning because Stoplight uses the Debugger API to pause
 - `wasm-pack` available on `PATH`.
 
 ## Build
+
+The Manifest V3 extension uses a TypeScript shell for Chrome APIs and the UI, with a Rust/WASM core for request normalization, body handling, diffing, and session-state reduction.
 
 From the repository root:
 
@@ -50,59 +94,11 @@ The release workflow treats both `extension/src/generated/stoplight_wasm/` and `
 4. Click Load unpacked.
 5. Select `extension/dist/`.
 
-## Usage
-
-1. Open the page whose API traffic you want to inspect.
-2. Open Stoplight from the toolbar action.
-3. Review the arm target shown in the side panel.
-4. Click Arm Current Tab.
-5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch/XHR request from the page.
-6. Select a request to inspect headers and body.
-7. Edit the request if needed.
-8. Use Continue Unchanged, Continue Edited, or Play All.
-9. Detach when you are done.
-
-Continue Unchanged and Play All send the original requests; Play All does not apply unsent editor drafts. Continue Edited applies the selected request's draft. Detach ends interception and may let held original requests proceed; it is not a cancel operation.
-
-### Origin allowlist and missing requests
-
-On first use for a website, Stoplight seeds the allowlist with the page's origin. Later sessions restore the allowlist saved for that website. If the page calls an API on another origin, add that API origin to the panel's **Origin allowlist** and click **Save Allowlist** before triggering the request again.
-
-For example, a page at `https://app.example.com` calling `https://api.example.com/orders` needs the API origin in its allowlist:
-
-```text
-https://app.example.com
-https://api.example.com
-```
-
-Enter one origin per line: scheme, hostname and port when non-default, without a path or query string. Matching is exact; wildcards and automatic subdomain matching are not supported. For local apps, `http://localhost:3000` and `http://localhost:8080` are different origins, as are `localhost` and `127.0.0.1`.
-
-Chrome may send an `OPTIONS` request before a cross-origin API call. When the queue labels it **CORS preflight**, select it to see which method Chrome wants to send. Choose **Continue Unchanged**. If the server permits the method, look for the follow-up request in the queue and select it to inspect or edit its payload.
-
-If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. Static images, scripts and stylesheets continue automatically. The [local demo](demo/README.md) provides a controlled first test.
-
-## Update, Recovery and Removal
+## Unpacked Alpha Updates, Recovery and Removal
 
 To move from alpha.1 to alpha.2, verify the new ZIP and extract it into a separate folder. Detach Stoplight, disable the old entry at `chrome://extensions`, and remove it. Fully quit and reopen Chrome with the same profile, then choose **Load unpacked** to install the new folder. Removing the old entry clears its preferences. Check the displayed version and re-enter any API origins you need before intercepting traffic again.
 
 If Chrome reports “Debugger is not attached” after replacement, wait ten seconds, choose **Detach**, then **Arm Current Tab**. [Verified recovery](docs/release/alpha.2-verification.md#manual-replacement) To return to alpha.1, use the same clean-install steps with the verified [alpha.1 ZIP](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.1). Disabling clears session data and retains origin preferences. Removing the extension clears its browser-local stored data. See [privacy and retention](docs/privacy/data-handling.md).
-
-## Feedback
-
-Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stoplight/issues). Include the alpha version, Chrome/OS versions, expected and actual results, and a small synthetic example. Remove authorization headers, cookies, tokens, personal data and real request bodies from reports and screenshots.
-
-## v0.1 Limits
-
-- Chrome-only, MV3-only.
-- Single active tab only.
-- Review the website target shown by the panel before arming. Known unsupported URLs are rejected before attachment. If Chrome initially hides the URL, Stoplight validates it after the requested attachment and before enabling interception.
-- Manual interception only, with no presets or automation.
-- Request editing is outgoing-only.
-- Responses are not editable.
-- Multipart and bodies declared with nontext content types are inspect-only; their headers and bodies can only continue unchanged. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
-- Static assets are auto-continued and are not part of the paused queue in v0.1.
-- A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.
-- DevTools behavior depends on Chrome: in the tested Chrome 156 session it coexisted with Stoplight and continuation still worked. If Chrome detaches the debugger, Stoplight displays the detached state.
 
 ## Release Workflow
 
