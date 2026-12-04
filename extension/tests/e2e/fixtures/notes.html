@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Notes fixture</title>
+<form>
+  <label>Title <input name="title" required></label>
+  <button>Add note</button>
+</form>
+<output aria-label="Saved note"></output>
+<script>
+  const form = document.querySelector("form");
+  const saved = document.querySelector("output");
+  async function refresh() {
+    const response = await fetch("/api/notes");
+    const note = await response.json();
+    saved.textContent = note?.title ?? "No saved note";
+  }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const response = await fetch("/api/notes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: form.elements.namedItem("title").value }),
+    });
+    await response.json();
+    if (response.ok) await refresh();
+  });
+  void refresh();
+</script>
+</html>

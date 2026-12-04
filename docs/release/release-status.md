@@ -1,5 +1,13 @@
 # Stoplight releases
 
+## Chrome Web Store alpha.5
+
+**v0.1.0-alpha.5 · 1 December 2026.** Arming the same tab again preserves its held request and edited draft. The panel explains what happens to held traffic when switching or detaching and guides the user through the Notes save and refresh. [Try it with a note](../../README.md#try-it-with-a-note)
+
+The Store delivered extension version `0.1.0.5` from source commit `fed0cd7de1760cc8f9b14855004e1a3bf6bd9fc5`. The public CRX passed the recorded signature checks. Its 16 non-manifest upload files matched the candidate byte for byte. The Store added its update URL to the manifest and supplied verification metadata. [Public delivery receipt](alpha.5-public-delivery.json)
+
+The extracted upload passed 46 browser cases on Chrome 145 and a 16-case repeat on Chrome 158. In the docked Chrome 158 check, the receiver saw zero POSTs while the edit was held, then one edited POST with HTTP 201. The saved title survived detach and reload. These checks used an unpacked installation of the upload ZIP.
+
 ## First Chrome Web Store release
 
 **v0.1.0-alpha.4 · 28 November 2026.** Stoplight is now available from the Chrome Web Store. Choose **Add to Chrome**, open the side panel on a website, and arm the tab to pause its outgoing Fetch and XHR requests. [Install Stoplight](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)

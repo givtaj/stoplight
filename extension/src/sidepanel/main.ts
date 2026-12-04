@@ -3,6 +3,7 @@ import "./styles.css";
 import { EMPTY_SESSION_STATE, PORT_NAME, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
 import { normalizeOrigins, parseHeaderText, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
+import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
 type DraftState = {
   headerText: string;
@@ -17,107 +18,120 @@ const appRoot = root;
 
 appRoot.innerHTML = `
   <div class="shell">
-    <header class="hero">
-      <div>
-        <p class="eyebrow">Manual API interception</p>
-        <h1>Stoplight</h1>
+    <header class="masthead">
+      <div class="masthead-row">
+        <div class="brand">
+          <img class="signal-mark" src="assets/stoplight-32.png" srcset="assets/stoplight-48.png 1.5x, assets/stoplight-128.png 4x" width="32" height="32" alt="">
+          <h1>Stoplight</h1>
+        </div>
+        <div class="session-controls">
+          <span id="status-pill" class="status-pill idle" role="status" aria-label="Debugger status">idle</span>
+          <button id="detach-button" class="button secondary">Detach</button>
+        </div>
       </div>
-      <div class="hero-actions">
-        <button id="arm-button" class="button button-primary">Arm Current Tab</button>
-        <button id="detach-button" class="button button-secondary">Detach</button>
-      </div>
+      <p id="session-exit-hint" class="hint session-exit-hint" hidden></p>
     </header>
 
-    <section class="status-card">
-      <div class="status-head">
-        <div>
-          <p class="section-label">Session</p>
-          <h2 id="tab-title">No tab armed</h2>
-        </div>
-        <span id="status-pill" class="status-pill idle">idle</span>
-      </div>
-      <p id="tab-url" class="tab-url">Click the toolbar action on the page you want to inspect, then arm the tab.</p>
-      <div class="target-card">
-        <div>
-          <span class="metric-label">Arm target</span>
-          <strong id="arm-target-title" class="target-title">No target selected</strong>
-          <p id="arm-target-url" class="target-url">Open an http:// or https:// tab before arming Stoplight.</p>
-        </div>
+    <section class="target-panel" aria-labelledby="target-label">
+      <div class="section-top">
+        <h2 id="target-label" class="section-label">Arm target</h2>
         <span id="arm-target-status" class="target-status none">none</span>
       </div>
-      <div id="banner" class="banner hidden"></div>
-      <div class="status-grid">
-        <div>
-          <span class="metric-label">Paused now</span>
-          <strong id="paused-count" class="metric-value">0</strong>
-        </div>
-        <div>
-          <span class="metric-label">Request phase</span>
-          <strong id="request-phase" class="metric-value">idle</strong>
-        </div>
-        <div>
-          <span class="metric-label">Allowlist</span>
-          <strong id="allowlist-count" class="metric-value">0 origins</strong>
-        </div>
+      <h3 id="arm-target-title" class="target-title">No target selected</h3>
+      <p id="arm-target-url" class="target-url"></p>
+      <div id="session-context" class="session-context" hidden>
+        <span class="section-label">Session tab</span>
+        <strong id="tab-title">No tab armed</strong>
+        <span id="tab-url"></span>
       </div>
-      <p id="phase-detail" class="phase-detail">No target is armed.</p>
-      <label class="editor-group">
-        <span class="editor-label">Origin allowlist</span>
-        <textarea id="allowlist-input" class="allowlist-input" spellcheck="false"></textarea>
-      </label>
-      <button id="save-allowlist-button" class="button button-secondary">Save Allowlist</button>
+      <div class="target-actions">
+        <button id="arm-button" class="button primary"><span class="arm-icon" aria-hidden="true"></span><span id="arm-button-label">Arm Current Tab</span></button>
+      </div>
+      <p id="panel-close-hint" class="hint session-hints" hidden>Closing this panel keeps interception active.</p>
+      <div id="banner" class="banner hidden" role="alert"></div>
+      <details id="origin-settings" class="disclosure origin-settings">
+        <summary>Origin allowlist <span id="allowlist-count" class="origin-count">0 origins</span></summary>
+        <div class="settings-fields">
+          <label for="allowlist-input">Allowed origins</label>
+          <textarea id="allowlist-input" aria-describedby="allowlist-help" rows="2" spellcheck="false"></textarea>
+          <p id="allowlist-help" class="hint">Enter one origin per line. Include the API origin if it differs from the page.</p>
+          <button id="save-allowlist-button" class="button secondary">Save Allowlist</button>
+        </div>
+      </details>
     </section>
 
     <main class="workspace">
-      <section class="panel queue-panel">
+      <section class="panel queue-panel" aria-labelledby="queue-heading">
         <div class="panel-head">
-          <div>
-            <p class="section-label">Paused requests</p>
-            <h3>Queue</h3>
+          <div class="heading-group">
+            <h2 id="queue-heading">Queue</h2>
+            <span id="paused-count" class="count">0</span>
           </div>
-          <button id="play-all-button" class="button button-ghost">Play All Originals</button>
+          <button id="play-all-button" class="button batch" aria-describedby="queue-hint">Play All Originals</button>
         </div>
-        <p class="body-hint">Play All forwards each original request unchanged, in arrival order. Editor drafts are not applied.</p>
+        <div class="phase">
+          <span id="request-phase" class="phase-label">idle</span>
+          <span id="phase-detail"></span>
+        </div>
+        <p id="example-receipt" class="example-receipt" role="status" hidden></p>
         <div id="queue-list" class="queue-list"></div>
+        <p id="queue-hint" class="hint queue-hint" hidden>Play All sends originals in order and discards drafts.</p>
       </section>
 
-      <section class="panel detail-panel">
-        <div class="panel-head">
-          <div>
-            <p class="section-label">Request detail</p>
-            <h3 id="detail-title">Select a paused request</h3>
-          </div>
+      <section class="panel detail-panel" aria-label="Request detail" hidden>
+        <div class="detail-head">
+          <h2 id="detail-title">Select a paused request</h2>
+          <div id="detail-meta" class="detail-meta"></div>
         </div>
-        <div id="detail-meta" class="detail-meta"></div>
-        <div id="diff-summary" class="diff-summary">No request selected.</div>
-        <p id="preflight-hint" class="body-hint" hidden></p>
-
-        <label class="editor-group">
-          <span class="editor-label">Raw headers</span>
-          <textarea id="headers-editor" class="code-editor" spellcheck="false"></textarea>
-        </label>
-
-        <label class="editor-group">
-          <span class="editor-label">Body payload</span>
-          <textarea id="body-editor" class="code-editor code-editor-body" spellcheck="false"></textarea>
-        </label>
-
-        <p id="body-hint" class="body-hint"></p>
-
+        <p id="preflight-hint" class="notice" hidden></p>
+        <div class="editors">
+          <div id="payload-field">
+            <label class="editor-caption" for="body-editor">Body payload</label>
+            <textarea id="body-editor" aria-describedby="body-hint" rows="3" spellcheck="false"></textarea>
+          </div>
+          <p id="body-hint" class="hint"></p>
+          <details id="header-settings" class="disclosure header-settings">
+            <summary>Raw headers</summary>
+            <textarea id="headers-editor" aria-label="Raw headers" rows="4" spellcheck="false"></textarea>
+          </details>
+          <p id="diff-summary" class="diff-summary">No request selected.</p>
+          <label id="example-confirm-label" class="example-confirm" hidden>
+            <input id="example-confirm" type="checkbox">
+            Show the saved title from TestYard’s POST reply
+          </label>
+        </div>
         <div class="detail-actions">
-          <button id="continue-unchanged-button" class="button button-secondary">Continue Unchanged</button>
-          <button id="continue-edited-button" class="button button-primary">Continue Edited</button>
+          <button id="continue-unchanged-button" class="button secondary">Continue Unchanged</button>
+          <button id="continue-edited-button" class="button primary">Continue Edited</button>
         </div>
       </section>
     </main>
+    <details class="disclosure example-guide">
+      <summary>Try an example edit</summary>
+      <ol>
+        <li>Open <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">TestYard Notes</a>. Choose <strong>Quick login (demo account)</strong> if prompted. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
+        <li>On the website, type <code>Red light</code> in <strong>Title</strong> and choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only the title to <code>Green light</code>.</li>
+        <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue. Choose <strong>Continue Unchanged</strong> for the refresh GET, then <strong>Detach</strong>.</li>
+      </ol>
+    </details>
   </div>
 `;
 
 const refs = {
   armButton: query<HTMLButtonElement>("#arm-button"),
+  armButtonLabel: query<HTMLSpanElement>("#arm-button-label"),
   detachButton: query<HTMLButtonElement>("#detach-button"),
+  sessionExitHint: query<HTMLParagraphElement>("#session-exit-hint"),
+  panelCloseHint: query<HTMLParagraphElement>("#panel-close-hint"),
   saveAllowlistButton: query<HTMLButtonElement>("#save-allowlist-button"),
   playAllButton: query<HTMLButtonElement>("#play-all-button"),
+  sessionContext: query<HTMLElement>("#session-context"),
+  detailPanel: query<HTMLElement>(".detail-panel"),
+  exampleConfirmLabel: query<HTMLLabelElement>("#example-confirm-label"),
+  exampleConfirm: query<HTMLInputElement>("#example-confirm"),
+  exampleReceipt: query<HTMLParagraphElement>("#example-receipt"),
+  queueHint: query<HTMLElement>("#queue-hint"),
+  payloadField: query<HTMLElement>("#payload-field"),
   tabTitle: query<HTMLElement>("#tab-title"),
   tabUrl: query<HTMLElement>("#tab-url"),
   armTargetTitle: query<HTMLElement>("#arm-target-title"),
@@ -132,7 +146,7 @@ const refs = {
   detailTitle: query<HTMLElement>("#detail-title"),
   detailMeta: query<HTMLDivElement>("#detail-meta"),
   preflightHint: query<HTMLParagraphElement>("#preflight-hint"),
-  diffSummary: query<HTMLDivElement>("#diff-summary"),
+  diffSummary: query<HTMLParagraphElement>("#diff-summary"),
   headersEditor: query<HTMLTextAreaElement>("#headers-editor"),
   bodyEditor: query<HTMLTextAreaElement>("#body-editor"),
   bodyHint: query<HTMLParagraphElement>("#body-hint"),
@@ -145,6 +159,8 @@ const refs = {
 let wasmApi: StoplightWasmApi | null = null;
 let state: SessionState = EMPTY_SESSION_STATE;
 let selectedRequestId: string | null = null;
+let confirmableRequestId: string | null = null;
+let expectedReceipt: { requestId: string; tabId: number } | null = null;
 const drafts = new Map<string, DraftState>();
 let port: chrome.runtime.Port | null = null;
 let reconnectTimerId: number | null = null;
@@ -185,11 +201,18 @@ refs.continueEditedButton.addEventListener("click", () => {
   }
 
   const draft = ensureDraft(request);
+  const confirmExample = refs.exampleConfirm.checked && confirmableRequestId === request.id;
+  if (confirmExample && state.tabId !== null) {
+    expectedReceipt = { requestId: request.id, tabId: state.tabId };
+    refs.exampleReceipt.textContent = "Waiting for TestYard’s reply to the note POST…";
+    refs.exampleReceipt.hidden = false;
+  }
   send({
     type: "continueRequest",
     requestId: request.id,
     headerText: draft.headerText,
     bodyText: draft.bodyText,
+    confirmExample,
   });
 });
 
@@ -215,6 +238,7 @@ refs.headersEditor.addEventListener("input", () => {
   }
   ensureDraft(request).headerText = refs.headersEditor.value;
   renderDiff(request);
+  renderRequestPhase();
 });
 
 refs.bodyEditor.addEventListener("input", () => {
@@ -224,6 +248,7 @@ refs.bodyEditor.addEventListener("input", () => {
   }
   ensureDraft(request).bodyText = refs.bodyEditor.value;
   renderDiff(request);
+  renderRequestPhase();
 });
 window.addEventListener("focus", () => send({ type: "requestState" }));
 document.addEventListener("visibilitychange", () => {
@@ -250,12 +275,25 @@ function connectPort(): void {
       if (event.type === "state") {
         reconnectAttempts = 0;
         state = event.state;
+        if (expectedReceipt && (state.tabId !== expectedReceipt.tabId || state.debuggerStatus === "detached")) {
+          clearExampleReceipt();
+        }
         reconcileDrafts();
         hideBanner();
         render();
         return;
       }
 
+      if (event.type === "exampleReceipt") {
+        if (expectedReceipt?.requestId === event.requestId && expectedReceipt.tabId === event.tabId) {
+          refs.exampleReceipt.textContent = event.title === null
+            ? "Saved title unavailable. Check the result on TestYard. If a refresh GET is held, choose Continue Unchanged."
+            : `TestYard saved “${event.title}” (POST /api/notes · HTTP 201).`;
+        }
+        return;
+      }
+
+      if (state.queue.some((request) => request.id === expectedReceipt?.requestId)) clearExampleReceipt();
       showBanner(event.message);
     });
 
@@ -276,6 +314,7 @@ function connectPort(): void {
 }
 
 function scheduleReconnect(message?: string | null): void {
+  clearExampleReceipt();
   if (reconnectTimerId !== null) {
     return;
   }
@@ -300,38 +339,62 @@ function render(): void {
     "Click the toolbar action on the page you want to inspect, then arm the tab.";
   refs.pausedCount.textContent = String(state.queue.length);
   renderArmTarget();
-  renderRequestPhase();
+  const sameTab = state.tabId !== null && state.tabId === state.armTarget.tabId;
+  const hasSession = state.tabId !== null && state.debuggerStatus !== "idle" && state.debuggerStatus !== "detached";
+  const attachedHere = state.debuggerStatus === "attached" && sameTab;
+  const switching = hasSession && !sameTab && state.armTarget.status === "ready";
+  refs.sessionContext.hidden = state.tabId === null || (sameTab && state.tabUrl === state.armTarget.tabUrl);
+  refs.armButtonLabel.textContent = attachedHere ? "Armed" : switching ? "Switch to this tab" : "Arm Current Tab";
+  refs.armButton.classList.toggle("primary", !attachedHere);
+  refs.armButton.classList.toggle("secondary", attachedHere);
   refs.allowlistCount.textContent = `${state.originAllowlist.length} origin${state.originAllowlist.length === 1 ? "" : "s"}`;
   refs.statusPill.textContent = state.debuggerStatus;
   refs.statusPill.className = `status-pill ${state.debuggerStatus}`;
 
-  refs.armButton.disabled = state.debuggerStatus === "arming" || state.armTarget.status !== "ready";
-  refs.detachButton.disabled = !state.tabId;
+  refs.armButton.disabled = attachedHere || state.debuggerStatus === "arming" || state.armTarget.status !== "ready";
+  refs.detachButton.disabled = !hasSession;
   refs.playAllButton.disabled = state.queue.length === 0;
+  const heldOnExit = hasSession && state.queue.length > 0;
+  refs.sessionExitHint.hidden = !heldOnExit;
+  refs.sessionExitHint.textContent = switching
+    ? "Switching or detaching may send originals and discards drafts."
+    : "Detaching may send originals and discards drafts.";
+  refs.panelCloseHint.hidden = state.debuggerStatus !== "attached";
+  setExitDescription(refs.armButton, heldOnExit && !refs.armButton.disabled);
+  setExitDescription(refs.detachButton, heldOnExit);
 
   if (document.activeElement !== refs.allowlistInput) {
     refs.allowlistInput.value = state.originAllowlist.join("\n");
   }
 
+  const focusedId = document.activeElement instanceof HTMLButtonElement
+    ? document.activeElement.dataset.requestId
+    : undefined;
+  refs.queueHint.hidden = state.queue.length === 0;
   refs.queueList.innerHTML = state.queue.length
     ? state.queue
         .map((request) => {
           const selected = request.id === selectedRequestId;
+          const preflight = Boolean(corsPreflightMethod(request));
+          const kind = request.body.kind === "empty" && request.body.captureStatus === "unavailable"
+            ? "No preview"
+            : request.body.kind;
           return `
-            <button class="queue-item ${selected ? "selected" : ""}" data-request-id="${request.id}">
-              <div class="queue-line">
-                <span class="method-pill">${request.method}</span>
+            <button class="queue-item" aria-pressed="${selected}" data-request-id="${escapeHtml(request.id)}">
+              <span class="method-pill">${escapeHtml(request.method)}</span>
+              <span class="queue-description">
                 <strong>${escapeHtml(requestPathLabel(request.url))}</strong>
-              </div>
-              <div class="queue-line queue-muted">
-                <span>${escapeHtml(request.origin ?? "unknown origin")}</span>
-                <span>${corsPreflightMethod(request) ? "CORS preflight" : escapeHtml(request.body.kind)}</span>
-              </div>
+                <span class="queue-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
+              </span>
+              <span class="kind${preflight ? " preflight" : ""}">${preflight ? "CORS preflight" : escapeHtml(kind)}</span>
             </button>
           `;
         })
         .join("")
-    : `<div class="empty-state">Paused API calls will appear here once the active tab is armed.</div>`;
+    : `<div class="empty-state"><span class="empty-glyph" aria-hidden="true"></span><span>No paused requests</span></div>`;
+  if (focusedId) {
+    refs.queueList.querySelector<HTMLButtonElement>(`[data-request-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+  }
 
   renderDetail();
   renderRequestPhase();
@@ -347,15 +410,31 @@ function renderArmTarget(): void {
   refs.armTargetStatus.className = `target-status ${state.armTarget.status}`;
 }
 
+function setExitDescription(button: HTMLButtonElement, showWarning: boolean): void {
+  if (showWarning) {
+    button.setAttribute("aria-describedby", refs.sessionExitHint.id);
+  } else {
+    button.removeAttribute("aria-describedby");
+  }
+}
+
 function renderRequestPhase(): void {
   const phase = requestPhaseView();
   refs.requestPhase.textContent = phase.label;
-  refs.requestPhase.className = `metric-value phase-${phase.tone}`;
+  refs.requestPhase.className = `phase-label phase-${phase.tone}`;
   refs.phaseDetail.textContent = phase.detail;
 }
 
 function renderDetail(): void {
   const request = getSelectedRequest();
+  const exampleId = request && isExampleNote(state.tabUrl, request) ? request.id : null;
+  if (exampleId !== confirmableRequestId) {
+    refs.exampleConfirm.checked = false;
+    confirmableRequestId = exampleId;
+    if (exampleId && expectedReceipt?.requestId !== exampleId) clearExampleReceipt();
+  }
+  refs.exampleConfirmLabel.hidden = !exampleId;
+  refs.detailPanel.hidden = !request;
   const preflightMethod = request && corsPreflightMethod(request);
   refs.preflightHint.hidden = !preflightMethod;
   refs.preflightHint.textContent = preflightMethod
@@ -377,29 +456,35 @@ function renderDetail(): void {
 
   const draft = ensureDraft(request);
   refs.detailTitle.textContent = requestPathLabel(request.url);
+  const { body } = request;
+  const unavailable = body.captureStatus === "unavailable";
+  const unavailableEmpty = unavailable && body.kind === "empty";
   refs.detailMeta.innerHTML = `
     <span class="meta-pill">${escapeHtml(request.method)}</span>
     <span class="meta-pill">${escapeHtml(request.resourceType)}</span>
-    <span class="meta-pill">${escapeHtml(request.body.kind)}</span>
-    <span class="meta-pill">${escapeHtml(request.origin ?? "unknown origin")}</span>
+    ${unavailableEmpty ? "" : `<span class="meta-pill">${escapeHtml(body.kind)}</span>`}
+    <span class="detail-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
   `;
-  refs.headersEditor.disabled = !request.body.editable;
-  refs.bodyEditor.disabled = !request.body.editable;
+  refs.payloadField.hidden = !body.editable && !body.text && (unavailable || Boolean(preflightMethod));
+  refs.headersEditor.disabled = !body.editable;
+  refs.bodyEditor.disabled = !body.editable;
   refs.headersEditor.value = draft.headerText;
   refs.bodyEditor.value = draft.bodyText;
-  refs.bodyHint.textContent = request.body.editable
-    ? "Editable textual body. Continue Edited will send the latest header and body draft."
-    : request.body.reason ?? "This body is inspect-only and can only continue unchanged.";
-  if (request.body.captureStatus === "unavailable") {
-    refs.bodyHint.textContent += " Body preview is unavailable; the empty editor does not mean the original request was empty.";
-  } else if (request.body.captureStatus === "truncated") {
-    refs.bodyHint.textContent += " Body preview is truncated; only the original request can be forwarded unchanged.";
+  refs.bodyHint.textContent = body.editable ? "" : body.reason ?? "This body can only continue unchanged.";
+  if (unavailableEmpty) {
+    refs.bodyHint.textContent = "Body preview unavailable. Continue Unchanged forwards the original request.";
+  } else if (unavailable) {
+    refs.bodyHint.textContent += " Body preview unavailable.";
+  } else if (body.captureStatus === "truncated") {
+    refs.bodyHint.textContent += " Body preview is truncated.";
   }
+  refs.bodyHint.hidden = body.editable || (refs.payloadField.hidden && !unavailable);
   refs.continueUnchangedButton.disabled = false;
-  refs.continueEditedButton.disabled = !request.body.editable;
+  refs.continueUnchangedButton.classList.toggle("primary", !body.editable);
+  refs.continueUnchangedButton.classList.toggle("secondary", body.editable);
+  refs.continueEditedButton.disabled = !body.editable;
 
   renderDiff(request);
-  renderRequestPhase();
 }
 
 function corsPreflightMethod(request: RequestRecord): string | null {
@@ -417,8 +502,8 @@ function renderDiff(request: RequestRecord): void {
     return;
   }
 
+  refs.diffSummary.classList.toggle("changed", Boolean(diff?.hasChanges));
   refs.diffSummary.textContent = diff?.summary ?? "Could not compute the request diff.";
-  renderRequestPhase();
 }
 
 function computeDraftDiff(request: RequestRecord): RequestDiff | null {
@@ -446,10 +531,8 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
   if (state.debuggerStatus === "detached") {
     return {
       label: "detached",
-      detail: state.detachedReason
-        ? `Detached: ${state.detachedReason}. Re-arm a website tab to intercept again.`
-        : "Detached. Re-arm a website tab to intercept again.",
-      tone: "risk",
+      detail: detachedPhaseDetail(state.detachedReason),
+      tone: state.detachedReason === "detached_from_panel" ? "muted" : "risk",
     };
   }
 
@@ -463,22 +546,35 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
 
   const selectedRequest = getSelectedRequest();
   if (selectedRequest) {
+    const path = requestPathLabel(selectedRequest.url).split("?", 1)[0];
+    const requestLabel = `${selectedRequest.method} ${path}`;
     const diff = computeDraftDiff(selectedRequest);
+    if (isExampleNote(state.tabUrl, selectedRequest)) {
+      return diff?.hasChanges
+        ? { label: "edited, held", detail: "Select Show the saved title, then choose Continue Edited to see TestYard’s reply here.", tone: "warn" }
+        : { label: "held", detail: "Change the title from Red light to Green light in Body payload below.", tone: "warn" };
+    }
     if (diff?.hasChanges) {
       return {
         label: "edited, held",
-        detail:
-          "Local edits are still held in the browser queue. Continue Edited forwards the draft; verify receipt independently when that matters.",
+        detail: `${requestLabel} is still held. Choose Continue Edited to send your draft.`,
         tone: "warn",
       };
     }
+    return {
+      label: "held",
+      detail: diff
+        ? `${requestLabel} is held. Choose Continue Unchanged to send it as-is.`
+        : `${requestLabel} is held. Review the draft before sending.`,
+      tone: "warn",
+    };
   }
 
   if (state.queue.length > 0) {
     return {
       label: "held",
       detail:
-        "A matching request is intercepted and has not been continued from Stoplight's queue.",
+        "Select a request to inspect or edit it before sending.",
       tone: "warn",
     };
   }
@@ -493,14 +589,14 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     case "waiting":
       return {
         label: "waiting",
-        detail: "Debugger is attached and waiting for a matching XHR or fetch request.",
+        detail: "Use the armed page to trigger a Fetch or XHR, such as saving a note. If the API uses another origin, add it to the Origin allowlist first.",
         tone: "ok",
       };
     case "forwarded":
       return {
         label: "forwarded",
         detail:
-          "Stoplight forwarded the queued request. This does not prove remote receipt or durable persistence.",
+          "Sent to the network. This does not prove remote receipt.",
         tone: "ok",
       };
     case "detached":
@@ -533,6 +629,23 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
   }
 }
 
+function detachedPhaseDetail(reason: string | null): string {
+  switch (reason) {
+    case "detached_from_panel":
+      return "Interception stopped. Arm a tab to start again.";
+    case "canceled_by_user":
+      return "Chrome ended interception. Arm a tab to intercept again.";
+    case "target_closed":
+      return "The armed tab closed. Arm a tab to intercept again.";
+    case "replaced_by_new_session":
+      return "The previous session ended. Arm a tab to intercept again.";
+    case "The extension worker restarted. Re-arm the tab to continue intercepting.":
+      return "Stoplight restarted. Arm a tab to intercept again.";
+    default:
+      return "Interception ended. Arm a tab to intercept again.";
+  }
+}
+
 function reconcileDrafts(): void {
   const activeIds = new Set(state.queue.map((request) => request.id));
   for (const requestId of Array.from(drafts.keys())) {
@@ -548,6 +661,12 @@ function reconcileDrafts(): void {
 
 function getSelectedRequest(): RequestRecord | null {
   return state.queue.find((request) => request.id === selectedRequestId) ?? null;
+}
+
+function clearExampleReceipt(): void {
+  expectedReceipt = null;
+  refs.exampleReceipt.hidden = true;
+  refs.exampleReceipt.textContent = "";
 }
 
 function ensureDraft(request: RequestRecord): DraftState {
