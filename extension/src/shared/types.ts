@@ -192,12 +192,14 @@ export type PanelCommand =
       requestId: string;
       headerText: string;
       bodyText: string;
+      confirmExample?: boolean;
     }
   | { type: "continueAll" }
   | { type: "updateAllowlist"; origins: string[] };
 
 export type WorkerEvent =
   | { type: "state"; state: SessionState }
+  | { type: "exampleReceipt"; requestId: string; tabId: number; title: string | null }
   | { type: "error"; message: string };
 
 export const PORT_NAME = "stoplight-panel";

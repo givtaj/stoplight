@@ -1,35 +1,41 @@
-# Stoplight Demo
+# Make your first edit on localhost
 
-This demo gives reviewers a local target page for manually exercising the built
-Chrome extension.
+Send a draft order from a demo page, change its status while Chrome holds the request, and read back the value your local server received.
 
-## Run
+<a id="run"></a>
 
-From the repository root:
+## Start the demo
 
-```bash
+You need Node.js, a checkout of this repository, and Chrome with Stoplight installed. The demo server uses Node’s standard library. [Install Stoplight from the Chrome Web Store](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk) · [Build and install from source](../README.md#build)
+
+From the repository root, run
+
+```sh
 node demo/server.mjs
 ```
 
-The server prints the local URL, usually `http://127.0.0.1:43118`.
+Open the loopback URL printed in your terminal, usually `http://127.0.0.1:43118`. Keep the terminal running.
 
-## Demo Flow
+<a id="demo-flow"></a>
 
-1. Install the verified alpha ZIP, or build the extension with `cd extension && npm ci && npm run build`.
-2. Load its extracted folder (or `extension/dist` for a local build) as an unpacked Chrome extension.
-3. Open the demo URL printed by the server.
-4. Open Stoplight, confirm the side panel shows the demo page as the arm target,
-   and click `Arm Current Tab`.
-5. Click `Send editable JSON`, edit the queued request in Stoplight, then click
-   `Continue Edited`.
-6. Queue three requests, confirm all pause, change one editor draft, then click `Play All`. All three originals should arrive once, in order; Play All does not apply unsent drafts.
-7. Exercise the Unicode text, urlencoded, XML and bodyless examples, checking the received bytes.
-8. Send the multipart file and `application/octet-stream` examples to inspect their unchanged-only behavior and verify the received bytes.
-9. Load the static image/script/stylesheet examples and confirm they do not pollute the paused queue.
-10. Detach when finished. Held original traffic may proceed on detach; this is not a cancel action.
+## Change the order status
 
-The page keeps a local event log so the reviewer can see when a request is still
-pending and what the server received after Stoplight continues it.
+1. On the demo tab, open Stoplight from Chrome’s Extensions menu. Check the URL under **Arm target**, then choose **Arm Current Tab**. Chrome displays its debugger notice.
+2. On the demo page, choose **Send editable JSON**. The **Event log** shows a pending request and Stoplight holds `POST /api/orders/draft`. The **Server receipts** count stays where it was.
+3. In Stoplight, select the held request. In **Body payload**, change `"status":"original"` to `"status":"edited"`, leaving `"amount":42` in place. The panel shows **edited, held** while the draft is still yours to change.
+4. Choose **Continue Edited**. On the demo page, compare **Original status** (`original`) with **Received status** (`edited`). The **Server receipts** count increases by one. The **Event log** entry marked **OK** shows the method, path and received body.
+5. Choose **Detach** in Stoplight. Press Ctrl+C in the terminal when you finish. The demo server keeps receipts in memory for the life of that process.
 
-The event log is in-memory process state only. It is useful demo evidence for
-local forwarding behavior, not durable persistence or audit logging.
+If the page receives the original immediately, check the target URL and the panel’s **Origin allowlist**. It must include the demo’s exact scheme, hostname and port. After saving the allowlist, send a fresh request.
+
+## Try another request
+
+| Demo action | What to check |
+| --- | --- |
+| **Queue three requests** | Make a draft for one, then choose **Play All Originals**. The server receives the three originals in queue order. |
+| **Send Unicode text**, **Send URL-encoded form**, **Send XML** | Edit a value and compare the received body and `bodyHex` in the event log. |
+| **Send bodyless GET** | Choose **Continue Unchanged**. The receipt shows an empty body. |
+| **Send multipart form**, **Send binary payload** | The editors are disabled. Choose **Continue Unchanged** to deliver the original bytes. |
+| **Load image, script and stylesheet** | The page logs the asset loads and the Stoplight queue stays clear of them. |
+
+For cross-origin requests, unavailable previews and session behavior, see the [request support guide](../docs/request-support.md).

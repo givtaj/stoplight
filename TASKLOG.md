@@ -10,8 +10,8 @@ Lightweight implementation tracker for the work defined in [PLAN.md](./PLAN.md).
 
 ## Current Snapshot
 
-- Last updated on 28 November 2026.
-- The first [Chrome Web Store release](docs/release/release-status.md#first-chrome-web-store-release) is live at `0.1.0-alpha.4`. A fresh store install passed the edited-note test on TestYard.
+- Last updated on 3 December 2026.
+- The [Chrome Web Store](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk) published `0.1.0-alpha.5` on 1 December. Its signed public package matched the tested upload after accounting for Store metadata. [Alpha.5 verification](docs/release/release-status.md#chrome-web-store-alpha5) · [Earlier alpha.4 Store-installed walkthrough](docs/release/release-status.md#first-chrome-web-store-release)
 - [v0.1.0-alpha.2](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.2) ships the CORS preflight label and follow-up method guidance. The public ZIP passed fresh installation, edited delivery on PlayLab, detach and removal. The receipt includes the verified upgrade and rollback procedure. [Alpha.2 verification](docs/release/alpha.2-verification.md)
 - Other chats share this checkout; preserve unrelated local work and raw verification receipts.
 
@@ -49,6 +49,15 @@ Alpha.2 release verification is complete. First-time human pilot feedback remain
 - [x] Publish the approved alpha.4 listing and verify installation from the Chrome Web Store.
 
 ## Log
+
+### 2026-12-01 — Alpha.5 shipped on the Chrome Web Store
+
+- The uploaded ZIP (manifest `0.1.0.5`) came from source `fed0cd7de1760cc8f9b14855004e1a3bf6bd9fc5`. Its SHA-256 was `860b6b2187f8f10ee1880500997d7f9b64379f34a2943b17c64048bc090bf821`. After publication, an anonymous download returned the signed alpha.5 package. All 16 non-manifest upload files matched exactly. The Store added its update URL to the manifest and supplied verification metadata.
+- The extracted upload passed 46 browser cases on Chrome 145 and a 16-case repeat on Chrome 158. In the docked panel, the receiver confirmed the edited POST while its refresh GET was held. The Notes page still showed the saved title after **Detach** and reload. These checks used the unpacked upload. A fresh alpha.5 installation through the Store UI remains unverified. [Notes and reload tests](extension/tests/e2e/alpha-core.spec.ts)
+
+### 2026-11-30 — Repeat Arm and session controls
+
+- With a draft held in Chrome 158, clicking **Arm** a second time preserved the draft and the receiver counted zero deliveries for 750 ms. **Continue Edited** then sent one edited POST. Updated the panel guidance for switching tabs, detaching and closing the panel. [Session regression tests](extension/tests/e2e/stoplight.spec.ts)
 
 ### 2026-11-28 — First Chrome Web Store release
 

@@ -4,6 +4,15 @@ All notable changes to this project should be recorded in this file.
 
 The format is based on Keep a Changelog, adapted for the current pre-release phase.
 
+## [0.1.0-alpha.5] - 2026-12-01
+
+Published on the Chrome Web Store on 1 December. [Release verification](docs/release/release-status.md#chrome-web-store-alpha5)
+
+- Arming the same tab again preserves its held requests and drafts. The panel shows **Armed** on that tab and **Switch to this tab** for a different target.
+- The panel explains how switching, detaching or closing it affects held originals and drafts. When interception ends, it displays the reason. **Detach** stays beside the debugger status as the editor opens and closes.
+- The Notes walkthrough guides the edited POST and the subsequent refresh GET. You can opt in to see the title returned by TestYard while the refresh is held. [Try it with a note](README.md#try-it-with-a-note)
+- The [local order demo](demo/README.md) shows the original status beside the status received by the server. The [request support guide](docs/request-support.md) covers editable payloads, inspect-only traffic and an empty queue.
+
 ## [0.1.0-alpha.4] - 2026-11-28
 
 ### First Chrome Web Store release

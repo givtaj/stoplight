@@ -62,7 +62,7 @@ test.describe("Alpha B2 target and origin boundaries", () => {
       await expect(sidePanel.locator(".queue-item strong")).toHaveText("/api/armed");
 
       await setTextAreaValue(sidePanel, "#allowlist-input", `${server.origin}\n${otherServer.origin}`);
-      await dispatchClick(sidePanel, "#save-allowlist-button");
+      await sidePanel.locator("#save-allowlist-button").click();
       await waitForText(sidePanel, "#allowlist-count", "2 origins");
       const nowAllowed = await startFixtureRequest(targetPage, {
         url: otherServer.url("/api/now-allowed"), transport: "xhr", headers: { "content-type": "text/plain" }, body: "HTTPS allowed original",
@@ -273,6 +273,83 @@ test.describe("Alpha B3 exact request edits", () => {
     }
   });
 });
+
+for (const refresh of ["released", "held"]) {
+  test(`Notes walkthrough reloads immediately after Detach with the refresh ${refresh}`, async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo, { notesExample: true });
+    const { sidePanel, server } = harness;
+    try {
+      await sidePanel.setViewportSize({ width: 360, height: 785 });
+      await sidePanel.getByText("Try an example edit", { exact: true }).click();
+      const [targetPage] = await Promise.all([
+        harness.context.waitForEvent("page"),
+        sidePanel.getByRole("link", { name: "TestYard Notes" }).click(),
+      ]);
+      const saved = targetPage.getByLabel("Saved note");
+      await expect(saved).toHaveText("No saved note");
+      await targetPage.bringToFront();
+      await sidePanel.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
+      await armCurrentTabFromSidePanel(sidePanel, new URL(targetPage.url()).origin);
+      server.reset();
+
+      await targetPage.getByLabel("Title").fill("Red light");
+      await targetPage.getByRole("button", { name: "Add note" }).click();
+      await expect(sidePanel.locator("#phase-detail")).toContainText("Body payload");
+      // TestYard trims titles. Only the server reply contains the normalized value.
+      await sidePanel.getByLabel("Body payload").fill('{"title":"  Green light  "}');
+      await sidePanel.getByRole("checkbox", { name: "Show the saved title from TestYard’s POST reply" }).check();
+      expect(server.requestsSnapshot).toEqual([]);
+      await sidePanel.getByRole("button", { name: "Continue Edited" }).click();
+      const phase = sidePanel.locator("#phase-detail");
+      await expect(phase).toContainText("GET /api/notes is held.");
+      await expect(phase).toContainText("Continue Unchanged");
+      await expect(sidePanel.locator("#example-receipt")).toHaveText("TestYard saved “Green light” (POST /api/notes · HTTP 201).");
+      expect(server.requestsSnapshot).toMatchObject([{ method: "POST", body: '{"title":"  Green light  "}' }]);
+      await expect(saved).toHaveText("No saved note");
+      await expect(targetPage.getByLabel("Title")).toHaveValue("Red light");
+
+      if (refresh === "released") {
+        const detach = sidePanel.getByRole("button", { name: "Detach", exact: true });
+        const point = await detach.evaluate((button) => {
+          window.scrollTo(0, 100);
+          const box = button.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2, scrollY: window.scrollY };
+        });
+        expect(point.scrollY).toBeGreaterThan(0);
+        const detachUnderPointer = () => detach.evaluate((button, { x, y }) => button.contains(document.elementFromPoint(x, y)), point);
+        expect(await detachUnderPointer()).toBe(true);
+        await sidePanel.mouse.move(point.x, point.y);
+        // Release without repositioning the pointer. The editor disappears as
+        // the user is reaching for Detach, and Chrome may clamp the scroll.
+        await dispatchClick(sidePanel, "#continue-unchanged-button");
+        await expect(sidePanel.locator(".detail-panel")).toBeHidden();
+        await expect(saved).toHaveText("Green light");
+        expect(server.requestsSnapshot.map((item) => item.method)).toEqual(["POST", "GET"]);
+        await expect(sidePanel.locator("#example-receipt")).toBeVisible();
+        await expect(sidePanel.locator("#example-receipt")).toContainText("TestYard saved “Green light”");
+        expect(await detachUnderPointer()).toBe(true);
+        await sidePanel.mouse.click(point.x, point.y);
+      } else {
+        await sidePanel.getByRole("button", { name: "Detach", exact: true }).click();
+      }
+      await targetPage.reload();
+      await expect(saved).toHaveText("Green light");
+      await expect(phase).toContainText("Interception stopped.");
+      await expect(sidePanel.locator("#example-receipt")).toBeHidden();
+      await expect(sidePanel.locator(".queue-item")).toHaveCount(0);
+
+      const arrivals = server.requestsSnapshot;
+      expect(arrivals.filter((item) => item.method === "POST")).toHaveLength(1);
+      const navigation = arrivals.findIndex((item) => item.path === "/practice/notes");
+      expect(navigation).toBeGreaterThan(0);
+      expect(arrivals.slice(navigation + 1)).toContainEqual(expect.objectContaining({ path: "/api/notes", method: "GET" }));
+      await receipt(testInfo, harness);
+    } finally {
+      await harness.close();
+    }
+  });
+}
 
 test("Alpha B4 Play All sends three originals once in arrival order despite a draft", async ({}, testInfo) => {
   const harness = await launchStoplightHarness(testInfo);
