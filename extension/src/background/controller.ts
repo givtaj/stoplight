@@ -434,27 +434,7 @@ export class StoplightController {
       if (generation !== this.sessionGeneration) {
         return;
       }
-      const request = this.deps.wasm.normalizeRequest({
-        id: paused.requestId,
-        networkId: paused.networkId ?? null,
-        url: paused.request.url,
-        method: paused.request.method,
-        resourceType: paused.resourceType ?? "Other",
-        headers: Object.entries(paused.request.headers ?? {}).map(([name, value]) => ({
-          name,
-          value: String(value),
-        })),
-        postData: capture.text,
-        timestampMs: receivedAtMs,
-      });
-      request.body.captureStatus = capture.status;
-      if (capture.status !== "complete") {
-        request.body.editable = false;
-        request.body.reason = capture.status === "truncated"
-          ? "Body capture is truncated. This request can only continue unchanged."
-          : request.body.reason ?? "Body capture is unavailable. This request can only continue unchanged.";
-      }
-
+      const request = this.describePausedRequest(paused, capture, receivedAtMs);
       this.pendingRequests.set(paused.requestId, { session, request });
       await this.transition({
         type: "queueRequest",
@@ -661,6 +641,55 @@ export class StoplightController {
   private clearExampleReceipt(): void {
     this.exampleReceipt?.dispose();
     this.exampleReceipt = undefined;
+  }
+
+  private describePausedRequest(paused: PausedRequestEvent, capture: BodyCapture, receivedAtMs: number): RequestRecord {
+    const metadata = {
+      id: paused.requestId,
+      networkId: paused.networkId ?? null,
+      url: paused.request.url,
+      method: paused.request.method,
+      resourceType: paused.resourceType ?? "Other",
+    };
+    let request: RequestRecord;
+    try {
+      request = this.deps.wasm.normalizeRequest({
+        ...metadata,
+        headers: Object.entries(paused.request.headers ?? {}).map(([name, value]) => ({
+          name,
+          value: String(value),
+        })),
+        postData: capture.text,
+        timestampMs: receivedAtMs,
+      });
+    } catch {
+      // Chrome still holds the original bytes. Keep its request ID actionable even without a preview.
+      return {
+        ...metadata,
+        origin: getOrigin(metadata.url),
+        createdAtMs: receivedAtMs,
+        headers: [],
+        headerText: "",
+        body: {
+          kind: "empty",
+          text: "",
+          editable: false,
+          captureStatus: "unavailable",
+          encoding: null,
+          reason: null,
+          contentType: null,
+        },
+      };
+    }
+
+    request.body.captureStatus = capture.status;
+    if (capture.status !== "complete") {
+      request.body.editable = false;
+      request.body.reason = capture.status === "truncated"
+        ? "Body capture is truncated. This request can only continue unchanged."
+        : request.body.reason ?? "Body capture is unavailable. This request can only continue unchanged.";
+    }
+    return request;
   }
 
   private async resolvePostData(

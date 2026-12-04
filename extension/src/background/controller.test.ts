@@ -1135,6 +1135,57 @@ describe("StoplightController", () => {
     expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith({ tabId: 12 }, "Fetch.continueRequest", { requestId: "one" });
   });
 
+  it("keeps a POST selectable for one unchanged continuation when preview normalization fails", async () => {
+    const wasm = createMockWasm();
+    vi.spyOn(wasm, "normalizeRequest").mockImplementationOnce(() => {
+      throw new Error("Synthetic preview normalization failure");
+    });
+    const controller = makeController({ wasm });
+    await controller.hydrate();
+    await controller.armActiveTab();
+    debuggerApi.sendCommand.mockClear();
+
+    const source = { tabId: 12, sessionId: "fixture-debugger-session" };
+    const paused = pausedRequest("preview-failed", "original café 🟢");
+    await controller.handleDebuggerEvent(source, "Fetch.requestPaused", paused);
+
+    expect(controller.getState().queue).toHaveLength(1);
+    const [selected] = controller.getState().queue;
+    expect(selected).toMatchObject({
+      id: paused.requestId,
+      url: paused.request.url,
+      method: "POST",
+      body: { text: "", editable: false, captureStatus: "unavailable" },
+    });
+    expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+
+    await controller.handleCommand({
+      type: "continueRequest",
+      requestId: selected.id,
+      headerText: "content-type: text/plain",
+      bodyText: "edited",
+    });
+    expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+    expect(controller.getState().queue).toEqual([selected]);
+
+    const delivery = deferred<void>();
+    debuggerApi.sendCommand.mockReturnValueOnce(delivery.promise);
+    const first = controller.handleCommand({ type: "continueUnchanged", requestId: selected.id });
+    const duplicate = controller.handleCommand({ type: "continueUnchanged", requestId: selected.id });
+
+    expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith(
+      source, "Fetch.continueRequest", { requestId: paused.requestId },
+    );
+    expect(controller.getState().queue).toEqual([selected]);
+
+    delivery.resolve();
+    await Promise.all([first, duplicate]);
+
+    expect(debuggerApi.sendCommand).toHaveBeenCalledTimes(1);
+    expect(controller.getState().queue).toEqual([]);
+    expect(controller.getState().forwardedRequestCount).toBe(1);
+  });
+
   it("preserves paused-event order across a slow first body capture", async () => {
     const body = deferred<{ postData: string }>();
     const controller = makeController();
