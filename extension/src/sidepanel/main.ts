@@ -1,7 +1,7 @@
 import "./styles.css";
 
 import { EMPTY_SESSION_STATE, PORT_NAME, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
-import { normalizeOrigins, parseHeaderText, requestPathLabel } from "../shared/utils";
+import { allowlistSiteOrigin, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
 import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
@@ -9,6 +9,15 @@ type DraftState = {
   headerText: string;
   bodyText: string;
 };
+
+// The panel selects the next held request as soon as one is sent. A second press
+// of the same Continue button this soon after is the tail of a double click or a
+// held key, not a decision about the request that just moved under it.
+const CONTINUE_GUARD_MS = 700;
+// A click made while the worker restarts is replayed, unless it has gone stale.
+const QUEUED_COMMAND_TTL_MS = 5_000;
+const LOST_CONTACT_MESSAGE =
+  "The side panel lost contact with the background worker. Retrying automatically. Reload the extension if this persists.";
 
 const root = document.querySelector<HTMLDivElement>("#app");
 if (!root) {
@@ -55,6 +64,7 @@ appRoot.innerHTML = `
           <label for="allowlist-input">Allowed origins</label>
           <textarea id="allowlist-input" aria-describedby="allowlist-help" rows="2" spellcheck="false"></textarea>
           <p id="allowlist-help" class="hint">Enter one origin per line. Include the API origin if it differs from the page.</p>
+          <p id="allowlist-site" class="hint"></p>
           <button id="save-allowlist-button" class="button secondary">Save Allowlist</button>
         </div>
       </details>
@@ -142,6 +152,7 @@ const refs = {
   phaseDetail: query<HTMLElement>("#phase-detail"),
   allowlistCount: query<HTMLElement>("#allowlist-count"),
   allowlistInput: query<HTMLTextAreaElement>("#allowlist-input"),
+  allowlistSite: query<HTMLParagraphElement>("#allowlist-site"),
   queueList: query<HTMLDivElement>("#queue-list"),
   detailTitle: query<HTMLElement>("#detail-title"),
   detailMeta: query<HTMLDivElement>("#detail-meta"),
@@ -165,6 +176,13 @@ const drafts = new Map<string, DraftState>();
 let port: chrome.runtime.Port | null = null;
 let reconnectTimerId: number | null = null;
 let reconnectAttempts = 0;
+// An error stays on screen until the user acts again. A connection notice stays
+// until the worker answers again. A state update alone clears neither.
+let errorMessage: string | null = null;
+let connectionMessage: string | null = null;
+const queuedCommands: Array<{ command: PanelCommand; atMs: number }> = [];
+let lastContinue: { button: EventTarget | null; atMs: number } | null = null;
+let shownAllowlistSite: string | null = null;
 
 connectPort();
 
@@ -181,22 +199,32 @@ refs.armButton.addEventListener("click", () =>
   send({ type: "armActiveTab", expectedTabId: state.armTarget.tabId, expectedTabUrl: state.armTarget.tabUrl }),
 );
 refs.detachButton.addEventListener("click", () => send({ type: "detach" }));
-refs.saveAllowlistButton.addEventListener("click", () =>
-  send({
-    type: "updateAllowlist",
-    origins: normalizeOrigins(refs.allowlistInput.value),
-  }),
-);
+refs.saveAllowlistButton.addEventListener("click", () => {
+  const siteOrigin = allowlistSiteOrigin(state);
+  if (!siteOrigin) {
+    showBanner("Allowlist not saved. Open the website tab this list is for, then save again.");
+    return;
+  }
+  const { origins, invalid } = parseOriginList(refs.allowlistInput.value);
+  if (invalid.length) {
+    const named = invalid.map((entry) => `“${entry}”`).join(", ");
+    showBanner(`Allowlist not saved. ${named} ${invalid.length === 1 ? "is not a valid origin" : "are not valid origins"}. Enter each origin in full, such as https://api.example.com.`);
+    // Keep what was typed on screen, with the cursor back in it, so it can be corrected.
+    refs.allowlistInput.focus();
+    return;
+  }
+  send({ type: "updateAllowlist", origins, siteOrigin });
+});
 refs.playAllButton.addEventListener("click", () => send({ type: "continueAll" }));
-refs.continueUnchangedButton.addEventListener("click", () => {
-  if (!selectedRequestId) {
+refs.continueUnchangedButton.addEventListener("click", (event) => {
+  if (!selectedRequestId || isDoubleClickTail(event)) {
     return;
   }
   send({ type: "continueUnchanged", requestId: selectedRequestId });
 });
-refs.continueEditedButton.addEventListener("click", () => {
+refs.continueEditedButton.addEventListener("click", (event) => {
   const request = getSelectedRequest();
-  if (!request?.body.editable) {
+  if (!request || !canContinueEdited(request) || isDoubleClickTail(event)) {
     return;
   }
 
@@ -228,6 +256,8 @@ refs.queueList.addEventListener("click", (event) => {
   }
 
   selectedRequestId = requestButton.dataset.requestId ?? null;
+  // The user chose this request, so the next Continue click is deliberate.
+  lastContinue = null;
   render();
 });
 
@@ -265,7 +295,6 @@ function connectPort(): void {
   try {
     const nextPort = chrome.runtime.connect({ name: PORT_NAME });
     port = nextPort;
-    hideBanner();
 
     nextPort.onMessage.addListener((event: WorkerEvent) => {
       if (port !== nextPort) {
@@ -279,7 +308,8 @@ function connectPort(): void {
           clearExampleReceipt();
         }
         reconcileDrafts();
-        hideBanner();
+        connectionMessage = null;
+        renderBanner();
         render();
         return;
       }
@@ -307,6 +337,11 @@ function connectPort(): void {
     });
 
     send({ type: "requestState" });
+    for (const { command, atMs } of queuedCommands.splice(0)) {
+      if (performance.now() - atMs < QUEUED_COMMAND_TTL_MS) {
+        send(command, atMs);
+      }
+    }
   } catch (error) {
     port = null;
     scheduleReconnect(error instanceof Error ? error.message : null);
@@ -319,10 +354,13 @@ function scheduleReconnect(message?: string | null): void {
     return;
   }
 
-  showBanner(
-    message ??
-      "The side panel lost contact with the background worker. Retrying automatically. Reload the extension if this persists.",
-  );
+  // Chrome stops an idle worker after about 30 seconds. With nothing armed there
+  // is nothing to lose, so reconnect quietly and speak up only if that fails.
+  const armed = state.debuggerStatus !== "idle" && state.debuggerStatus !== "detached";
+  if (message || armed || reconnectAttempts > 0) {
+    connectionMessage = message ?? LOST_CONTACT_MESSAGE;
+    renderBanner();
+  }
 
   const delayMs = reconnectDelayMs(reconnectAttempts);
   reconnectAttempts += 1;
@@ -363,9 +401,16 @@ function render(): void {
   setExitDescription(refs.armButton, heldOnExit && !refs.armButton.disabled);
   setExitDescription(refs.detachButton, heldOnExit);
 
-  if (document.activeElement !== refs.allowlistInput) {
+  // Typing is left alone while the box has focus, unless the list on screen now
+  // belongs to another site: a draft must not be saved under a site it was not written for.
+  const allowlistSite = allowlistSiteOrigin(state);
+  if (allowlistSite !== shownAllowlistSite || document.activeElement !== refs.allowlistInput) {
     refs.allowlistInput.value = state.originAllowlist.join("\n");
   }
+  shownAllowlistSite = allowlistSite;
+  refs.allowlistSite.textContent = allowlistSite
+    ? `Saved for pages on ${allowlistSite}.`
+    : "Open a website tab to save a list for its site.";
 
   const focusedId = document.activeElement instanceof HTMLButtonElement
     ? document.activeElement.dataset.requestId
@@ -457,6 +502,8 @@ function renderDetail(): void {
   const draft = ensureDraft(request);
   refs.detailTitle.textContent = requestPathLabel(request.url);
   const { body } = request;
+  const bodyEditable = canEditBody(request);
+  const headersEditable = canEditHeaders(request);
   const unavailable = body.captureStatus === "unavailable";
   const unavailableEmpty = unavailable && body.kind === "empty";
   refs.detailMeta.innerHTML = `
@@ -465,26 +512,57 @@ function renderDetail(): void {
     ${unavailableEmpty ? "" : `<span class="meta-pill">${escapeHtml(body.kind)}</span>`}
     <span class="detail-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
   `;
-  refs.payloadField.hidden = !body.editable && !body.text && (unavailable || Boolean(preflightMethod));
-  refs.headersEditor.disabled = !body.editable;
-  refs.bodyEditor.disabled = !body.editable;
+  refs.payloadField.hidden = !bodyEditable && !body.text && (unavailable || Boolean(preflightMethod));
+  refs.headersEditor.disabled = !headersEditable;
+  refs.bodyEditor.disabled = !bodyEditable;
   refs.headersEditor.value = draft.headerText;
   refs.bodyEditor.value = draft.bodyText;
-  refs.bodyHint.textContent = body.editable ? "" : body.reason ?? "This body can only continue unchanged.";
+  refs.bodyHint.textContent = bodyEditable ? "" : body.reason ?? "This body is inspect-only.";
   if (unavailableEmpty) {
-    refs.bodyHint.textContent = "Body preview unavailable. Continue Unchanged forwards the original request.";
+    refs.bodyHint.textContent = "Body preview unavailable.";
   } else if (unavailable) {
     refs.bodyHint.textContent += " Body preview unavailable.";
   } else if (body.captureStatus === "truncated") {
     refs.bodyHint.textContent += " Body preview is truncated.";
   }
-  refs.bodyHint.hidden = body.editable || (refs.payloadField.hidden && !unavailable);
+  if (!bodyEditable) {
+    refs.bodyHint.textContent += headersEditable
+      ? " Headers can still be edited."
+      : " Continue Unchanged forwards the original request.";
+  }
+  refs.bodyHint.hidden = bodyEditable || (refs.payloadField.hidden && !unavailable);
   refs.continueUnchangedButton.disabled = false;
-  refs.continueUnchangedButton.classList.toggle("primary", !body.editable);
-  refs.continueUnchangedButton.classList.toggle("secondary", body.editable);
-  refs.continueEditedButton.disabled = !body.editable;
+  refs.continueUnchangedButton.classList.toggle("primary", !bodyEditable);
+  refs.continueUnchangedButton.classList.toggle("secondary", bodyEditable);
 
   renderDiff(request);
+}
+
+// Chrome writes a CORS preflight itself, so the panel only offers to send it as it is.
+function canEditBody(request: RequestRecord): boolean {
+  return request.body.editable && !corsPreflightMethod(request);
+}
+
+// Headers stay editable when the body is inspect-only. Without a header preview
+// there is nothing safe to edit.
+function canEditHeaders(request: RequestRecord): boolean {
+  return request.headers.length > 0 && !corsPreflightMethod(request);
+}
+
+function canContinueEdited(request: RequestRecord): boolean {
+  return canEditBody(request)
+    || (canEditHeaders(request) && Boolean(computeDraftDiff(request)?.headersChanged));
+}
+
+// Scripted clicks (isTrusted false) cannot be a user's double click.
+function isDoubleClickTail(event: MouseEvent): boolean {
+  const now = performance.now();
+  const button = event.currentTarget;
+  if (event.isTrusted && lastContinue?.button === button && now - lastContinue.atMs < CONTINUE_GUARD_MS) {
+    return true;
+  }
+  lastContinue = { button, atMs: now };
+  return false;
 }
 
 function corsPreflightMethod(request: RequestRecord): string | null {
@@ -497,6 +575,7 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
+  refs.continueEditedButton.disabled = !canContinueEdited(request);
   if (!wasmApi) {
     refs.diffSummary.textContent = "WASM core is still loading.";
     return;
@@ -516,10 +595,14 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
     return wasmApi.computeDiff({
       originalHeaders: request.headers,
       editedHeaders: parseHeaderText(draft.headerText),
-      originalBody: request.body,
+      // The body editor reports every line break as LF, so compare on those terms.
+      originalBody: {
+        ...request.body,
+        text: normalizeNewlines(request.body.text),
+      },
       editedBody: {
         ...request.body,
-        text: draft.bodyText,
+        text: normalizeNewlines(draft.bodyText),
       },
     });
   } catch {
@@ -683,8 +766,15 @@ function ensureDraft(request: RequestRecord): DraftState {
   return draft;
 }
 
-function send(command: PanelCommand): void {
+function send(command: PanelCommand, queuedAtMs?: number): void {
+  const userAction = command.type !== "requestState";
+  if (userAction && queuedAtMs === undefined && errorMessage !== null) {
+    // The user has moved on from the last error.
+    errorMessage = null;
+    renderBanner();
+  }
   if (!port) {
+    queueCommand(command, queuedAtMs);
     scheduleReconnect();
     return;
   }
@@ -693,18 +783,30 @@ function send(command: PanelCommand): void {
     port.postMessage(command);
   } catch (error) {
     port = null;
+    queueCommand(command, queuedAtMs);
     scheduleReconnect(error instanceof Error ? error.message : null);
   }
 }
 
-function showBanner(message: string): void {
-  refs.banner.textContent = message;
-  refs.banner.classList.remove("hidden");
+// Keeps a click made while the worker restarts. Every reconnect asks for state anyway.
+function queueCommand(command: PanelCommand, queuedAtMs = performance.now()): void {
+  if (command.type !== "requestState") {
+    queuedCommands.push({ command, atMs: queuedAtMs });
+  }
 }
 
-function hideBanner(): void {
-  refs.banner.textContent = "";
-  refs.banner.classList.add("hidden");
+function showBanner(message: string): void {
+  errorMessage = message;
+  renderBanner();
+}
+
+function renderBanner(): void {
+  const message = connectionMessage ?? errorMessage;
+  // Rewriting unchanged text would make a screen reader announce the alert again.
+  if (refs.banner.textContent !== (message ?? "")) {
+    refs.banner.textContent = message ?? "";
+  }
+  refs.banner.classList.toggle("hidden", message === null);
 }
 
 function clearReconnectTimer(): void {

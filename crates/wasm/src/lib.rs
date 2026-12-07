@@ -50,5 +50,10 @@ fn to_js<T>(value: &T) -> Result<JsValue, JsValue>
 where
     T: serde::Serialize,
 {
-    serde_wasm_bindgen::to_value(value).map_err(|error| JsValue::from_str(&error.to_string()))
+    // The TypeScript types declare absent values as `null`. The default
+    // serializer would hand JavaScript `undefined` for every `None` instead.
+    let serializer = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    value
+        .serialize(&serializer)
+        .map_err(|error| JsValue::from_str(&error.to_string()))
 }

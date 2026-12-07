@@ -597,7 +597,8 @@ test.describe("Stoplight extension release flows", () => {
 
       await expect(sidePanel.locator("#body-hint")).toContainText("Multipart payloads are inspect-only in v1.");
       await expect(sidePanel.locator("#body-editor")).toBeDisabled();
-      await expect(sidePanel.locator("#headers-editor")).toBeDisabled();
+      // Headers stay editable when only the body is inspect-only.
+      await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
       await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 
@@ -658,7 +659,8 @@ test.describe("Stoplight extension release flows", () => {
         await waitForText(sidePanel, "#request-phase", "held");
         await expect(sidePanel.locator("#body-hint")).toContainText("Binary payloads are inspect-only in v1.");
         await expect(sidePanel.locator("#body-editor")).toBeDisabled();
-        await expect(sidePanel.locator("#headers-editor")).toBeDisabled();
+        // Headers stay editable when only the body is inspect-only.
+        await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
         await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
         await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 

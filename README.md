@@ -121,7 +121,9 @@ Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stopli
 - Manual interception only, with no presets or automation.
 - Request editing is outgoing-only.
 - Responses are not editable.
-- Multipart and bodies declared with nontext content types are inspect-only; their headers and bodies can only continue unchanged. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
+- Multipart bodies, bodies declared with nontext content types, bodies that are not valid UTF-8 and bodies Chrome cannot show in full are inspect-only: the body continues unchanged, and the request’s headers can still be edited. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
+- Requests on a page controlled by a service worker, and requests made inside a cross-site iframe, are not intercepted. They are sent without appearing in the queue.
+- A header edit does not survive a 307 or 308 redirect. Chrome sends the redirected request with the page’s original headers. [What happens to held requests?](docs/request-support.md#what-happens-to-held-requests)
 - Static assets are auto-continued and are not part of the paused queue in v0.1.
 - A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.
 - DevTools behavior depends on Chrome: in the tested Chrome 156 session it coexisted with Stoplight and continuation still worked. If Chrome detaches the debugger, Stoplight displays the detached state.

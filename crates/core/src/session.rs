@@ -38,6 +38,10 @@ pub enum SessionEvent {
         request_ids: Vec<String>,
         timestamp_ms: i64,
     },
+    DiscardRequests {
+        request_ids: Vec<String>,
+        timestamp_ms: i64,
+    },
     DebuggerDetached {
         reason: String,
         timestamp_ms: i64,
@@ -146,6 +150,21 @@ pub fn reduce_session_event(mut state: SessionState, event: SessionEvent) -> Ses
             if removed_count > 0 {
                 state.last_forwarded_at_ms = Some(timestamp_ms);
                 state.forwarded_request_count += removed_count;
+            }
+            state.updated_at_ms = timestamp_ms;
+            state
+        }
+        SessionEvent::DiscardRequests {
+            request_ids,
+            timestamp_ms,
+        } => {
+            // The page cancelled these requests while they were held. They were
+            // never sent, so they leave the queue without counting as forwarded.
+            state
+                .queue
+                .retain(|request| !request_ids.contains(&request.id));
+            if state.queue.is_empty() && state.request_phase == RequestPhase::Held {
+                state.request_phase = RequestPhase::Waiting;
             }
             state.updated_at_ms = timestamp_ms;
             state
@@ -325,6 +344,61 @@ mod tests {
         assert_eq!(partial.last_forwarded_at_ms, Some(14));
         assert_eq!(partial.queue.len(), 1);
         assert_eq!(partial.queue[0].id, "second");
+    }
+
+    #[test]
+    fn discards_cancelled_requests_without_counting_them_as_forwarded() {
+        let armed = reduce_session_event(
+            SessionState::default(),
+            SessionEvent::BeginArmSession {
+                tab_id: 7,
+                tab_url: Some("https://example.com".into()),
+                tab_title: Some("Example".into()),
+                origin_allowlist: vec!["https://api.example.com".into()],
+                timestamp_ms: 10,
+            },
+        );
+        let attached = reduce_session_event(armed, SessionEvent::ArmSession { timestamp_ms: 11 });
+        let with_one = reduce_session_event(
+            attached,
+            SessionEvent::QueueRequest {
+                request: request("cancelled"),
+                timestamp_ms: 12,
+            },
+        );
+        let with_two = reduce_session_event(
+            with_one,
+            SessionEvent::QueueRequest {
+                request: request("live"),
+                timestamp_ms: 13,
+            },
+        );
+
+        let event: SessionEvent = serde_json::from_value(json!({
+            "type": "discardRequests",
+            "requestIds": ["cancelled"],
+            "timestampMs": 14
+        }))
+        .unwrap();
+        let one_left = reduce_session_event(with_two, event);
+        assert_eq!(one_left.queue.len(), 1);
+        assert_eq!(one_left.queue[0].id, "live");
+        assert_eq!(one_left.request_phase, RequestPhase::Held);
+        assert_eq!(one_left.forwarded_request_count, 0);
+        assert_eq!(one_left.last_forwarded_at_ms, None);
+
+        let emptied = reduce_session_event(
+            one_left,
+            SessionEvent::DiscardRequests {
+                request_ids: vec!["live".into()],
+                timestamp_ms: 15,
+            },
+        );
+        assert!(emptied.queue.is_empty());
+        assert_eq!(emptied.debugger_status, DebuggerStatus::Attached);
+        assert_eq!(emptied.request_phase, RequestPhase::Waiting);
+        assert_eq!(emptied.forwarded_request_count, 0);
+        assert_eq!(emptied.last_forwarded_at_ms, None);
     }
 
     #[test]
