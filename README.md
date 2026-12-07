@@ -11,7 +11,7 @@ Pause an outgoing Fetch or XHR request in one Chrome tab. Inspect its headers an
 
 [Full screenshot of the paused edit](docs/screenshots/alpha.4/01-held-edit.jpg) · [Saved note after reload](docs/screenshots/alpha.4/02-after-reload.jpg)
 
-Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Debugger API to hold requests until you continue them or detach. [Permissions](docs/store/chrome-web-store-copy.md#permission-explanation) · [Data handling](docs/privacy/data-handling.md)
+Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Debugger API to hold requests until you continue them or detach. It requests three permissions: `debugger`, `sidePanel` and `storage`. [Permissions](docs/store/chrome-web-store-copy.md#permission-explanation) · [Data handling](docs/privacy/data-handling.md)
 
 ## Try it with a note
 
@@ -117,7 +117,7 @@ Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stopli
 
 - Chrome-only, MV3-only.
 - Single active tab only.
-- Review the website target shown by the panel before arming. Known unsupported URLs are rejected before attachment. If Chrome initially hides the URL, Stoplight validates it after the requested attachment and before enabling interception.
+- Review the website target shown by the panel before arming. Known unsupported URLs are rejected before attachment. Stoplight reads the tab’s URL again after the requested attachment and before enabling interception, and does not arm the tab if the URL changed or Chrome does not report it.
 - Manual interception only, with no presets or automation.
 - Request editing is outgoing-only.
 - Responses are not editable.

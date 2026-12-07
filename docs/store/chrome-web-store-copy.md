@@ -31,21 +31,17 @@ The side panel shows the armed tab, the allowlist of origins that are eligible f
 
 ## Permission Explanation
 
+Stoplight requests three permissions: `debugger`, `sidePanel` and `storage`. It does not request `tabs`, `activeTab` or any host permission.
+
 ### `debugger`
 
-Stoplight uses the Chrome Debugger API to attach to the explicitly armed tab and control request interception through the DevTools Protocol `Fetch` and `Network` domains. It also uses `Runtime.evaluate` to read that tab’s current URL and, when needed, its title so the selected target can be validated.
+Stoplight uses the Chrome Debugger API to attach to the explicitly armed tab and control request interception through the DevTools Protocol `Fetch` and `Network` domains. It also reads the URL and title of the tab it is about to arm from the Debugger API’s list of open pages (`chrome.debugger.getTargets()`). That lets the side panel show the website target, especially when the Stoplight panel itself has focus, and reject known unsupported Chrome pages and its own extension panel before attaching.
 
 That permission is required because MV3 extensions cannot rely on blocking `webRequest` for this use case. The debugger permission lets Stoplight pause request-stage network traffic, inspect it, and continue it after edits are applied.
 
-Stoplight attaches only to the single tab the user arms. Its page metadata reads are limited to the current URL and title; it does not inspect other page content.
+Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Chrome returns the list of open pages as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
 
 In alpha.5, selecting **Show the saved title from TestYard’s POST reply** during the Notes example allows Stoplight to read that creation response through the debugger. It displays the returned title in the panel for that session. [Alpha.5 data handling](../privacy/data-handling.md#network-behavior)
-
-### `tabs`
-
-Required to show and validate the website tab Stoplight is about to arm, especially when the Stoplight panel itself has focus. Stoplight uses tab URL and title metadata to reject known unsupported Chrome pages and its own extension panel before attaching the debugger. If Chrome initially hides an active tab’s URL, the requested attachment permits URL validation before interception is enabled.
-
-Stoplight does not use this permission to read page content or monitor all browsing. It uses it to present the intended target clearly and attach only after the user arms that target.
 
 ### `sidePanel`
 
@@ -54,10 +50,6 @@ Required to present the paused-request queue and request editor in a persistent 
 ### `storage`
 
 Required to persist the current session state and lightweight per-origin preferences across service-worker restarts.
-
-### `activeTab`
-
-Required for the user-initiated arm action on the selected tab.
 
 ## Screenshot upload order
 
