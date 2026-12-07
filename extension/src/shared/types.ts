@@ -160,6 +160,11 @@ export type SessionEvent =
       timestampMs: number;
     }
   | {
+      type: "discardRequests";
+      requestIds: string[];
+      timestampMs: number;
+    }
+  | {
       type: "debuggerDetached";
       reason: string;
       timestampMs: number;
@@ -195,7 +200,7 @@ export type PanelCommand =
       confirmExample?: boolean;
     }
   | { type: "continueAll" }
-  | { type: "updateAllowlist"; origins: string[] };
+  | { type: "updateAllowlist"; origins: string[]; siteOrigin?: string | null };
 
 export type WorkerEvent =
   | { type: "state"; state: SessionState }

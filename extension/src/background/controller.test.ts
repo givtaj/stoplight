@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_SESSION_STATE, SESSION_STORAGE_KEY, PREFERENCES_STORAGE_KEY, type ContinueBuildInput, type SessionEvent, type SessionState, type StoplightPreferences } from "../shared/types";
-import { getOrigin, headersToText } from "../shared/utils";
+import { allowlistSiteOrigin, getOrigin, headersToText } from "../shared/utils";
 import type { StoplightWasmApi } from "../shared/wasm";
 import { StoplightController, type ControllerDependencies } from "./controller";
 
@@ -120,6 +120,15 @@ function createMockWasm(): StoplightWasmApi {
             updatedAtMs: event.timestampMs,
           };
         }
+        case "discardRequests": {
+          const queueAfterDiscard = state.queue.filter((request) => !event.requestIds.includes(request.id));
+          return {
+            ...state,
+            queue: queueAfterDiscard,
+            requestPhase: !queueAfterDiscard.length && state.requestPhase === "held" ? "waiting" : state.requestPhase,
+            updatedAtMs: event.timestampMs,
+          };
+        }
         case "debuggerDetached":
           return {
             ...state,
@@ -180,6 +189,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+// Chrome sends the exact body bytes as base64 entries next to its text preview.
+function byteEntries(body: string | number[]) {
+  return [{ bytes: Buffer.from(body as string).toString("base64") }];
+}
+
 function pausedRequest(id: string, postData: string | undefined = "original") {
   return {
     requestId: id,
@@ -191,6 +205,10 @@ function pausedRequest(id: string, postData: string | undefined = "original") {
       headers: { "content-type": "text/plain" } as Record<string, string>,
       postData: postData as string | undefined,
       hasPostData: true,
+      // Tests replace postData after creating the fixture, so derive the bytes from it.
+      get postDataEntries(): Array<{ bytes?: string }> | undefined {
+        return typeof this.postData === "string" ? byteEntries(this.postData) : undefined;
+      },
     },
   };
 }
@@ -279,12 +297,13 @@ describe("StoplightController", () => {
       await controller.armActiveTab();
       const url = options.endpoint ?? apiUrl;
       await controller.updateAllowlist([new URL(url).origin]);
+      const postData = JSON.stringify({ ...note, title: options.originalTitle ?? note.title });
       await controller.handleDebuggerEvent(source, "Fetch.requestPaused", {
         requestId: fetchId, networkId, resourceType: "Fetch",
         request: {
           url, method: "POST",
           headers: { "content-type": "application/json", authorization: "Bearer fixture-only" },
-          postData: JSON.stringify({ ...note, title: options.originalTitle ?? note.title }),
+          postData, hasPostData: true, postDataEntries: byteEntries(postData),
         },
       });
       if (options.pageAtContinue) tabsApi.get.mockResolvedValue({ ...tab, url: options.pageAtContinue });
@@ -817,6 +836,8 @@ describe("StoplightController", () => {
             "x-stoplight": "original",
           },
           postData: "{\"status\":\"original\"}",
+          hasPostData: true,
+          postDataEntries: byteEntries("{\"status\":\"original\"}"),
         },
         resourceType: "Fetch",
       },
@@ -846,7 +867,7 @@ describe("StoplightController", () => {
     );
   });
 
-  it.each(["binary", "multipart"] as const)("rejects %s edits and continues original bytes without overrides", async (kind) => {
+  it.each(["binary", "multipart"] as const)("rejects %s body edits and continues original bytes without overrides", async (kind) => {
     const wasm = createMockWasm();
     const normalizeRequest = wasm.normalizeRequest;
     wasm.normalizeRequest = (input) => {
@@ -886,9 +907,11 @@ describe("StoplightController", () => {
     });
 
     debuggerApi.sendCommand.mockClear();
-    await controller.continueRequest("inspect-only", "x-test: edited");
+    // Header-only edits of an inspect-only body are allowed now and are covered
+    // by "sends only edited headers for an inspect-only body" below.
     await controller.continueRequest("inspect-only", undefined, "changed");
-    await controller.continueRequest("inspect-only", undefined, "");
+    await controller.continueRequest("inspect-only", "x-test: edited", "changed");
+    await controller.continueRequest("inspect-only", controller.getState().queue[0].headerText, " ");
 
     expect(errors).toHaveLength(3);
     expect(errors.every((message) => message.includes("inspect-only"))).toBe(true);
@@ -1334,6 +1357,414 @@ describe("StoplightController", () => {
     expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
     await controller.continueRequest("large");
     expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith({ tabId: 12 }, "Fetch.continueRequest", { requestId: "large" });
+  });
+
+  // The fixtures below copy what Chrome 145 and 158 send in Fetch.requestPaused.
+  describe("with the events Chrome really sends", () => {
+    const source = { tabId: 12 };
+    const invalidInterception = () => new Error('{"code":-32602,"message":"Invalid InterceptionId."}');
+    const stillPaused = () => new Error('{"code":-32000,"message":"Can only get response body on HeadersReceived pattern matched requests."}');
+    const base64 = (body: string | number[]) => Buffer.from(body as string).toString("base64");
+
+    async function armed(overrides: Partial<ControllerDependencies> = {}) {
+      const errors: string[] = [];
+      const controller = makeController(overrides);
+      controller.subscribe((event) => { if (event.type === "error") errors.push(event.message); });
+      await controller.hydrate();
+      await controller.armActiveTab();
+      debuggerApi.sendCommand.mockClear();
+      return { controller, errors };
+    }
+
+    function commands(method: string) {
+      return debuggerApi.sendCommand.mock.calls.filter(([, sent]) => sent === method).map(([, , params]) => params);
+    }
+
+    // A request without a body carries neither hasPostData nor postData.
+    function bodyless(id: string, method: string) {
+      return {
+        requestId: id, networkId: `network-${id}`, resourceType: "Fetch",
+        request: {
+          url: `https://example.com/api/items/${id}`, method,
+          headers: { Accept: "*/*", "User-Agent": "fixture", "x-token": "original" },
+        },
+      };
+    }
+
+    function withBody(id: string, request: Record<string, unknown>, contentType = "application/json") {
+      return {
+        requestId: id, networkId: `network-${id}`, resourceType: "Fetch",
+        request: {
+          url: `https://example.com/api/${id}`, method: "POST",
+          headers: { "content-type": contentType, "x-token": "original" },
+          hasPostData: true, ...request,
+        },
+      };
+    }
+
+    it.each(["DELETE", "POST", "PUT", "PATCH", "GET"])(
+      "keeps a bodyless %s editable and sends a header edit without a body",
+      async (method) => {
+        const { controller, errors } = await armed();
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", bodyless("5", method));
+        const [held] = controller.getState().queue;
+        expect(held.body).toMatchObject({ kind: "empty", text: "", editable: true, captureStatus: "complete" });
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+
+        await controller.handleCommand({
+          type: "continueRequest", requestId: "5",
+          headerText: held.headerText.replace("x-token: original", "x-token: edited"), bodyText: "",
+        });
+
+        expect(errors).toEqual([]);
+        expect(commands("Fetch.continueRequest")).toEqual([{
+          requestId: "5",
+          headers: [
+            { name: "Accept", value: "*/*" },
+            { name: "User-Agent", value: "fixture" },
+            { name: "x-token", value: "edited" },
+          ],
+        }]);
+        expect(controller.getState().queue).toEqual([]);
+      },
+    );
+
+    it("continues exactly like Continue Unchanged when neither draft was edited", async () => {
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("same", "line1\r\nline2\r\n"));
+      // The body editor hands back LF line breaks. A header name in another
+      // case, extra spaces and a blank line are not edits either.
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "same",
+        headerText: "Content-Type:   text/plain\n\n", bodyText: "line1\nline2\n",
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "same" }]);
+      expect(controller.getState().forwardedRequestCount).toBe(1);
+    });
+
+    it("sends an edited body with its original CRLF line breaks and leaves the headers alone", async () => {
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("crlf", "line1\r\nline2\r\n"));
+      const [held] = controller.getState().queue;
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "crlf", headerText: held.headerText, bodyText: "line1\nline2\nX",
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "crlf", postData: base64("line1\r\nline2\r\nX") }]);
+    });
+
+    it("keeps typed LF line breaks when the original body did not use CRLF throughout", async () => {
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("mixed", "a\nb\r\nc"));
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "mixed", headerText: "content-type: text/plain", bodyText: "a\nb\nc!",
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "mixed", postData: base64("a\nb\nc!") }]);
+    });
+
+    it("sends edited headers and leaves the body bytes to Chrome", async () => {
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("headers", "line1\r\nline2\r\n"));
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "headers",
+        headerText: "content-type: text/plain\nx-added: yes", bodyText: "line1\nline2\n",
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "headers",
+        headers: [{ name: "content-type", value: "text/plain" }, { name: "x-added", value: "yes" }],
+      }]);
+    });
+
+    it("sends an empty body only when the user cleared one", async () => {
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("cleared"));
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "cleared", headerText: "content-type: text/plain", bodyText: "",
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "cleared", postData: "" }]);
+    });
+
+    it("shows a body that is not valid UTF-8 as binary and inspect-only while headers stay editable", async () => {
+      const bytes = [0x7b, 0x22, 0x61, 0x22, 0x3a, 0xff, 0xfe, 0x80, 0x7d];
+      const { controller, errors } = await armed();
+      // Chrome's text preview has silently dropped the three invalid bytes.
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("lossy", {
+        postData: '{"a":}', postDataEntries: [{ bytes: base64(bytes) }],
+      }));
+      const [held] = controller.getState().queue;
+      expect(held.body).toMatchObject({ kind: "binary", text: '{"a":}', editable: false, captureStatus: "complete" });
+      expect(held.body.reason).toMatch(/not valid UTF-8/);
+      expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "lossy", headerText: held.headerText, bodyText: '{"a":1}',
+      });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("inspect-only");
+      expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "lossy",
+        headerText: held.headerText.replace("x-token: original", "x-token: edited"), bodyText: held.body.text,
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "lossy",
+        headers: [{ name: "content-type", value: "application/json" }, { name: "x-token", value: "edited" }],
+      }]);
+    });
+
+    it("joins byte entries before decoding, so a character split across entries stays text", async () => {
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("split", {
+        postData: "café", postDataEntries: [{ bytes: base64([0x63, 0x61, 0x66, 0xc3]) }, { bytes: base64([0xa9]) }],
+      }, "text/plain"));
+      expect(controller.getState().queue[0].body).toMatchObject({ text: "café", editable: true, captureStatus: "complete" });
+    });
+
+    it("does not offer base64 from Network.getRequestPostData as an editable body", async () => {
+      const bytes = [0x1f, 0x8b, 0x08, 0x00, 0xff, 0xfe];
+      const { controller } = await armed();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) =>
+        method === "Network.getRequestPostData" ? { postData: base64(bytes), base64Encoded: true } : undefined);
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("encoded", {}));
+      expect(controller.getState().queue[0].body).toMatchObject({
+        kind: "binary", text: "", editable: false, captureStatus: "complete",
+      });
+    });
+
+    it("trusts looked-up text only when Chrome says it is the whole body", async () => {
+      const { controller } = await armed();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) =>
+        method === "Network.getRequestPostData" ? { postData: "from the network domain", base64Encoded: false } : undefined);
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("looked-up", {}, "text/plain"));
+      // An entry without bytes is a file or a stream, which the lookup leaves out.
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("with-file", { postDataEntries: [{ bytes: base64("a=") }, {}] }, "text/plain"));
+      const [lookedUp, withFile] = controller.getState().queue;
+      expect(lookedUp.body).toMatchObject({ text: "from the network domain", editable: true, captureStatus: "complete" });
+      expect(withFile.body).toMatchObject({ text: "from the network domain", editable: false, captureStatus: "complete" });
+      expect(withFile.body.reason).toMatch(/exact bytes/);
+    });
+
+    it("keeps a body inspect-only when Chrome exposes no exact bytes, and still sends header edits", async () => {
+      const { controller, errors } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("unverified", { postData: "plain text" }, "text/plain"));
+      const [held] = controller.getState().queue;
+      expect(commands("Network.getRequestPostData")).toEqual([{ requestId: "network-unverified" }]);
+      expect(held.body).toMatchObject({ text: "plain text", editable: false, captureStatus: "complete" });
+      expect(held.body.reason).toMatch(/exact bytes/);
+
+      await controller.handleCommand({ type: "continueRequest", requestId: "unverified", headerText: held.headerText, bodyText: "edited" });
+      expect(errors).toHaveLength(1);
+      expect(commands("Fetch.continueRequest")).toEqual([]);
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "unverified",
+        headerText: `${held.headerText}\nx-added: yes`, bodyText: held.body.text,
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "unverified",
+        headers: [
+          { name: "content-type", value: "text/plain" },
+          { name: "x-token", value: "original" },
+          { name: "x-added", value: "yes" },
+        ],
+      }]);
+    });
+
+    it("keeps headers editable on a streamed body that cannot be read", async () => {
+      const { controller, errors } = await armed();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
+        if (method === "Network.getRequestPostData") throw new Error('{"code":-32000,"message":"No post data available for the request"}');
+        return undefined;
+      });
+      // A ReadableStream body: hasPostData, one entry without bytes, no postData.
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("stream", { postDataEntries: [{}] }));
+      const [held] = controller.getState().queue;
+      expect(held.body).toMatchObject({ text: "", editable: false, captureStatus: "unavailable" });
+
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "stream",
+        headerText: held.headerText.replace("x-token: original", "x-token: edited"), bodyText: "",
+      });
+      expect(errors).toEqual([]);
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "stream",
+        headers: [{ name: "content-type", value: "application/json" }, { name: "x-token", value: "edited" }],
+      }]);
+    });
+
+    it("sends only edited headers for an inspect-only body", async () => {
+      const wasm = createMockWasm();
+      const normalizeRequest = wasm.normalizeRequest;
+      wasm.normalizeRequest = (input) => {
+        const request = normalizeRequest(input);
+        request.body = { ...request.body, kind: "multipart", editable: false, reason: "Multipart payloads are inspect-only in v1." };
+        return request;
+      };
+      const { controller, errors } = await armed({ wasm });
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("upload", {
+        postData: "--b\r\nname=alpha\r\n--b--", postDataEntries: [{ bytes: base64("--b\r\nname=alpha\r\n--b--") }],
+      }, "multipart/form-data; boundary=b"));
+      const [held] = controller.getState().queue;
+
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "upload",
+        headerText: held.headerText.replace("x-token: original", "x-token: edited"), bodyText: held.body.text,
+      });
+
+      expect(errors).toEqual([]);
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "upload",
+        headers: [{ name: "content-type", value: "multipart/form-data; boundary=b" }, { name: "x-token", value: "edited" }],
+      }]);
+    });
+
+    it("removes a request the page cancelled and says so in plain language", async () => {
+      const { controller, errors } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("ghost"));
+      debuggerApi.sendCommand.mockRejectedValueOnce(invalidInterception());
+
+      await controller.handleCommand({ type: "continueUnchanged", requestId: "ghost" });
+
+      expect(controller.getState()).toMatchObject({ queue: [], requestPhase: "waiting", forwardedRequestCount: 0 });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("POST /api/ghost was cancelled by the page");
+      expect(errors[0]).not.toMatch(/[{}]|InterceptionId|32602/);
+    });
+
+    it("carries Play All on past a request the page cancelled", async () => {
+      const { controller, errors } = await armed();
+      for (const id of ["live-1", "ghost", "live-2"]) {
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest(id));
+      }
+      debuggerApi.sendCommand.mockImplementation(async (_target, method, params) => {
+        if (method === "Fetch.continueRequest" && params?.requestId === "ghost") throw invalidInterception();
+        return undefined;
+      });
+
+      await controller.handleCommand({ type: "continueAll" });
+
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "live-1" }, { requestId: "ghost" }, { requestId: "live-2" }]);
+      expect(controller.getState()).toMatchObject({ queue: [], requestPhase: "forwarded", forwardedRequestCount: 2 });
+      expect(errors).toEqual(["1 held request had already been cancelled by the page and was removed from the queue."]);
+    });
+
+    it("drops a held request the page aborts but keeps a keepalive request Chrome can still send", async () => {
+      const { controller, errors } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("aborted"));
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("keepalive"));
+      // Chrome reports loadingFailed for both. Only its answer about the paused
+      // request itself tells them apart.
+      debuggerApi.sendCommand.mockImplementation(async (_target, method, params) => {
+        if (method === "Fetch.getResponseBody") throw params?.requestId === "aborted" ? invalidInterception() : stillPaused();
+        return undefined;
+      });
+
+      for (const id of ["aborted", "keepalive"]) {
+        await controller.handleDebuggerEvent(source, "Network.loadingFailed", {
+          requestId: `network-${id}`, type: "Fetch", canceled: true, errorText: "net::ERR_ABORTED",
+        });
+      }
+
+      expect(controller.getState().queue.map(({ id }) => id)).toEqual(["keepalive"]);
+      expect(controller.getState()).toMatchObject({ requestPhase: "held", forwardedRequestCount: 0 });
+      expect(errors).toEqual([]);
+      await controller.handleCommand({ type: "continueUnchanged", requestId: "keepalive" });
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "keepalive" }]);
+    });
+
+    it("drops held requests after a reload or navigation that Chrome reports no failure for", async () => {
+      const { controller, errors } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("old-page"));
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
+        if (method === "Fetch.getResponseBody") throw invalidInterception();
+        return undefined;
+      });
+
+      await controller.handleDebuggerEvent(source, "Network.requestWillBeSent", { requestId: "document-1", type: "Document" });
+      await controller.handleDebuggerEvent(source, "Network.responseReceived", { requestId: "document-1", type: "Document" });
+      // Until the new page has loaded, the old page may still own the request.
+      expect(commands("Fetch.getResponseBody")).toEqual([]);
+      expect(controller.getState().queue).toHaveLength(1);
+
+      await controller.handleDebuggerEvent(source, "Network.loadingFinished", { requestId: "document-1" });
+
+      expect(commands("Fetch.getResponseBody")).toEqual([{ requestId: "old-page" }]);
+      expect(controller.getState()).toMatchObject({ queue: [], requestPhase: "waiting", forwardedRequestCount: 0 });
+      expect(errors).toEqual([]);
+    });
+
+    it("leaves held requests alone when unrelated requests finish or fail", async () => {
+      const { controller } = await armed({ clock: () => 1_000 });
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("held"));
+      await controller.handleDebuggerEvent(source, "Network.requestWillBeSent", { requestId: "image-1", type: "Image" });
+      await controller.handleDebuggerEvent(source, "Network.loadingFinished", { requestId: "image-1" });
+      await controller.handleDebuggerEvent(source, "Network.loadingFailed", { requestId: "other-fetch", type: "Fetch", canceled: true });
+      expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+      expect(controller.getState().queue).toHaveLength(1);
+    });
+
+    describe("saving the allowlist", () => {
+      const siteA = "https://example.com";
+      const siteB = "https://other.example";
+      const listA = [siteA, "https://api.example.com"];
+      const listB = [siteB, "https://api.other.example"];
+
+      function storedLists(localStorage: ReturnType<typeof createStorage>) {
+        return localStorage.get(PREFERENCES_STORAGE_KEY)
+          .then((snapshot) => (snapshot[PREFERENCES_STORAGE_KEY] as StoplightPreferences).allowlistsByOrigin);
+      }
+
+      function withSiteAList() {
+        return createStorage({ [PREFERENCES_STORAGE_KEY]: { allowlistsByOrigin: { [siteA]: listA } } });
+      }
+
+      it.each([
+        ["the origin the panel shows", siteB],
+        ["no origin from the panel", undefined],
+      ])("saves under the site the armed tab shows now when given %s", async (_label, siteOrigin) => {
+        const localStorage = withSiteAList();
+        const { controller } = await armed({ localStorage });
+        // The armed tab navigates to another site. The session URL still says site A.
+        tabsApi.query.mockResolvedValue([{ id: 12, url: `${siteB}/app`, title: "Other" }]);
+        await controller.handleCommand({ type: "requestState" });
+        expect(controller.getState()).toMatchObject({ tabUrl: `${siteA}/dashboard`, debuggerStatus: "attached" });
+        expect(allowlistSiteOrigin(controller.getState())).toBe(siteB);
+
+        await controller.handleCommand({ type: "updateAllowlist", origins: listB, siteOrigin });
+
+        expect(await storedLists(localStorage)).toEqual({ [siteA]: listA, [siteB]: listB });
+        expect(controller.getState().originAllowlist).toEqual(listB);
+      });
+
+      it("after a detach, shows and saves the list of the site on screen", async () => {
+        const localStorage = withSiteAList();
+        const { controller } = await armed({ localStorage });
+        await controller.detach("detached_from_panel");
+        tabsApi.query.mockResolvedValue([{ id: 13, url: `${siteB}/app`, title: "Other" }]);
+        await controller.handleCommand({ type: "requestState" });
+        // Site A's list from the last session is no longer the one on screen.
+        expect(controller.getState().originAllowlist).toEqual([siteB]);
+
+        await controller.handleCommand({ type: "updateAllowlist", origins: listB, siteOrigin: allowlistSiteOrigin(controller.getState()) });
+        expect(await storedLists(localStorage)).toEqual({ [siteA]: listA, [siteB]: listB });
+
+        tabsApi.query.mockResolvedValue([{ id: 12, url: `${siteA}/dashboard`, title: "Dashboard" }]);
+        await controller.armActiveTab();
+        expect(controller.getState()).toMatchObject({ debuggerStatus: "attached", originAllowlist: listA });
+      });
+
+      it("keeps the list of a session on another tab under that session's site", async () => {
+        const localStorage = withSiteAList();
+        const { controller } = await armed({ localStorage });
+        tabsApi.query.mockResolvedValue([{ id: 13, url: `${siteB}/app`, title: "Other" }]);
+        await controller.handleCommand({ type: "requestState" });
+        expect(controller.getState().originAllowlist).toEqual(listA);
+        expect(allowlistSiteOrigin(controller.getState())).toBe(siteA);
+
+        const edited = [...listA, "https://cdn.example.com"];
+        await controller.handleCommand({ type: "updateAllowlist", origins: edited });
+        expect(await storedLists(localStorage)).toEqual({ [siteA]: edited });
+      });
+    });
   });
 
 });
