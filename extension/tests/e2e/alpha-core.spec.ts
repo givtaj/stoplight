@@ -88,9 +88,10 @@ test.describe("Alpha B2 target and origin boundaries", () => {
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { context, targetPage, sidePanel, server } = harness;
+      // chrome.tabs no longer shows addresses to the extension, so find the tab as it does.
       const original = await sidePanel.evaluate(async (url) => {
-        const tabs = await chrome.tabs.query({});
-        return tabs.find((tab) => tab.url === url)?.id;
+        const pages = await chrome.debugger.getTargets();
+        return pages.find((page) => page.type === "page" && page.url === url)?.tabId;
       }, targetPage.url());
       expect(original).toBeDefined();
       const otherTab = await context.newPage();
@@ -152,7 +153,7 @@ test.describe("Alpha B2 target and origin boundaries", () => {
       const { targetPage, sidePanel, server } = harness;
       const oldUrl = targetPage.url();
       const tabId = await sidePanel.evaluate(async (url) => {
-        return (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id;
+        return (await chrome.debugger.getTargets()).find((page) => page.type === "page" && page.url === url)?.tabId;
       }, oldUrl);
       expect(tabId).toBeDefined();
       await targetPage.goto(server.url("/?navigated=1"));

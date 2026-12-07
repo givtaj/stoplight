@@ -105,6 +105,96 @@ export function bindWorkerPort(
     });
 }
 
+type TabRef = Pick<chrome.tabs.Tab, "id" | "active">;
+
+type TabUpdate = Pick<chrome.tabs.OnUpdatedInfo, "status">;
+
+interface ListenerRegistry<Listener> {
+  addListener(listener: Listener): void;
+  removeListener(listener: Listener): void;
+}
+
+interface ChromeTabsLike {
+  get(tabId: number): Promise<TabRef>;
+  query(queryInfo: chrome.tabs.QueryInfo): Promise<TabRef[]>;
+  onActivated: ListenerRegistry<() => void>;
+  onUpdated: ListenerRegistry<(tabId: number, change: TabUpdate, tab: TabRef) => void>;
+}
+
+type PageTarget = Pick<chrome.debugger.TargetInfo, "type" | "tabId" | "url" | "title">;
+
+type DescribedTab = Pick<chrome.tabs.Tab, "id" | "url" | "title">;
+
+// Stoplight holds neither "tabs" nor "activeTab", so Chrome leaves the address and
+// title out of every chrome.tabs result and event. The "debugger" permission already
+// lists each open page with both, and that list is the only place they are read from.
+export function createTabsApi(
+  tabs: ChromeTabsLike,
+  listTargets: () => Promise<PageTarget[]>,
+) {
+  async function withAddresses(found: TabRef[]): Promise<DescribedTab[]> {
+    if (!found.length) {
+      return [];
+    }
+
+    const pages = (await listTargets()).filter((target) => target.type === "page");
+    return found.map((tab) => {
+      const matches = pages.filter((target) => target.tabId === tab.id);
+      // Several pages for one tab would leave it unclear which one is on screen.
+      if (typeof tab.id !== "number" || matches.length !== 1) {
+        return { id: tab.id };
+      }
+      return { id: tab.id, url: withoutCredentials(matches[0].url), title: matches[0].title };
+    });
+  }
+
+  return {
+    async get(tabId: number): Promise<DescribedTab | undefined> {
+      let tab: TabRef;
+      try {
+        tab = await tabs.get(tabId);
+      } catch (error) {
+        if (/no tab with id/i.test(toErrorMessage(error))) return undefined;
+        throw error;
+      }
+      return (await withAddresses([tab]))[0];
+    },
+    async query(queryInfo: chrome.tabs.QueryInfo): Promise<DescribedTab[]> {
+      return withAddresses(await tabs.query(queryInfo));
+    },
+    watchActiveTab(onChange: () => void): () => void {
+      // Chrome reports a navigation to this extension only as a loading status change.
+      const onUpdated = (_tabId: number, change: TabUpdate, tab: TabRef) => {
+        if (tab.active && change.status) {
+          onChange();
+        }
+      };
+      tabs.onActivated.addListener(onChange);
+      tabs.onUpdated.addListener(onUpdated);
+      return () => {
+        tabs.onActivated.removeListener(onChange);
+        tabs.onUpdated.removeListener(onUpdated);
+      };
+    },
+  };
+}
+
+// Chrome's address bar hides a user name and password that are part of an address.
+// Do the same, so they are never shown in the panel or kept with the session.
+function withoutCredentials(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) {
+      return url;
+    }
+    parsed.username = "";
+    parsed.password = "";
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
 async function initializeController(): Promise<StoplightController> {
   const wasm = await loadStoplightWasm();
   const controller = new StoplightController({
@@ -147,41 +237,15 @@ async function initializeController(): Promise<StoplightController> {
         });
       },
     },
-    tabsApi: {
-      async get(tabId) {
-        try {
-          return await chrome.tabs.get(tabId);
-        } catch (error) {
-          if (/no tab with id/i.test(toErrorMessage(error))) return undefined;
-          throw error;
-        }
+    tabsApi: createTabsApi(
+      {
+        get: (tabId) => chrome.tabs.get(tabId),
+        query: (queryInfo) => chrome.tabs.query(queryInfo),
+        onActivated: chrome.tabs.onActivated,
+        onUpdated: chrome.tabs.onUpdated,
       },
-      watchActiveTab(onChange) {
-        const onUpdated = (_tabId: number, change: chrome.tabs.OnUpdatedInfo, tab: chrome.tabs.Tab) => {
-          if (tab.active && (change.url || change.status === "complete")) {
-            onChange();
-          }
-        };
-        chrome.tabs.onActivated.addListener(onChange);
-        chrome.tabs.onUpdated.addListener(onUpdated);
-        return () => {
-          chrome.tabs.onActivated.removeListener(onChange);
-          chrome.tabs.onUpdated.removeListener(onUpdated);
-        };
-      },
-      query(queryInfo) {
-        return new Promise((resolve, reject) => {
-          chrome.tabs.query(queryInfo, (tabs) => {
-            const error = chrome.runtime.lastError;
-            if (error) {
-              reject(new Error(error.message));
-              return;
-            }
-            resolve(tabs);
-          });
-        });
-      },
-    },
+      () => chrome.debugger.getTargets(),
+    ),
     sessionStorage: {
       get(keys) {
         return new Promise((resolve, reject) => {
