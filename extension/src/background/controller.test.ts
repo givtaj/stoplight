@@ -693,27 +693,12 @@ describe("StoplightController", () => {
     });
   });
 
-  it("uses the debugger session to resolve tab metadata when activeTab hides the URL", async () => {
+  it("confirms an address Chrome had not listed yet from the browser after attach, never from the page", async () => {
     tabsApi.query.mockResolvedValue([
       {
         id: 12,
       },
     ]);
-    debuggerApi.sendCommand.mockImplementation(async (_target, method, params) => {
-      if (method !== "Runtime.evaluate") {
-        return undefined;
-      }
-
-      const expression = params?.expression;
-      return {
-        result: {
-          value:
-            typeof expression === "string" && expression.includes("document.title")
-              ? "Dashboard"
-              : "https://example.com/dashboard",
-        },
-      };
-    });
 
     const controller = new StoplightController({
       wasm: createMockWasm(),
@@ -728,14 +713,8 @@ describe("StoplightController", () => {
     await controller.armActiveTab();
 
     expect(debuggerApi.attach).toHaveBeenCalledWith({ tabId: 12 }, "1.3");
-    expect(debuggerApi.sendCommand).toHaveBeenCalledWith(
-      { tabId: 12 },
-      "Runtime.evaluate",
-      {
-        expression: "typeof location === 'object' ? location.href : null",
-        returnByValue: true,
-      },
-    );
+    expect(tabsApi.get).toHaveBeenCalledExactlyOnceWith(12);
+    expect(debuggerApi.sendCommand.mock.calls.map(([, method]) => method)).toEqual(["Network.enable", "Fetch.enable"]);
     expect(controller.getState()).toMatchObject({
       tabUrl: "https://example.com/dashboard",
       tabTitle: "Dashboard",
@@ -743,6 +722,47 @@ describe("StoplightController", () => {
       debuggerStatus: "attached",
       requestPhase: "waiting",
     });
+  });
+
+  it("arms a page opened from a text-fragment link, whose own location hides the fragment", async () => {
+    const tab = { id: 12, url: "https://example.com/help#:~:text=refund%20policy", title: "Help" };
+    tabsApi.query.mockResolvedValue([tab]);
+    tabsApi.get.mockResolvedValue(tab);
+    // What the page itself reports: Chrome strips the text directive from location.href.
+    debuggerApi.sendCommand.mockImplementation(async (_target, method) =>
+      method === "Runtime.evaluate" ? { result: { value: "https://example.com/help" } } : undefined);
+    const errors: string[] = [];
+    const controller = makeController();
+    controller.subscribe((event) => {
+      if (event.type === "error") errors.push(event.message);
+    });
+    await controller.hydrate();
+
+    await controller.armActiveTab(12, tab.url);
+
+    expect(errors).toEqual([]);
+    expect(debuggerApi.detach).not.toHaveBeenCalled();
+    expect(controller.getState()).toMatchObject({
+      debuggerStatus: "attached",
+      tabUrl: tab.url,
+      originAllowlist: ["https://example.com"],
+    });
+  });
+
+  it("does not need a script reply from the page to arm", async () => {
+    // A page showing alert() answers no script until the dialog is closed.
+    debuggerApi.sendCommand.mockImplementation((_target, method) =>
+      method === "Runtime.evaluate" ? new Promise(() => {}) : Promise.resolve(undefined));
+    const controller = makeController();
+    await controller.hydrate();
+
+    const outcome = await Promise.race([
+      controller.armActiveTab(12, "https://example.com/dashboard").then(() => "armed"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("still waiting for the page"), 50)),
+    ]);
+
+    expect(outcome).toBe("armed");
+    expect(controller.getState().debuggerStatus).toBe("attached");
   });
 
   it("queues paused requests and drains them in order", async () => {
@@ -1066,8 +1086,7 @@ describe("StoplightController", () => {
 
   it("rejects navigation during debugger attach before enabling interception", async () => {
     const controller = makeController();
-    debuggerApi.sendCommand.mockImplementation(async (_target, method) =>
-      method === "Runtime.evaluate" ? { result: { value: "https://elsewhere.example/new" } } : undefined);
+    tabsApi.get.mockResolvedValue({ id: 12, url: "https://elsewhere.example/new", title: "Elsewhere" });
     await controller.hydrate();
     await controller.armActiveTab(12, "https://example.com/dashboard");
     expect(debuggerApi.detach).toHaveBeenCalledWith({ tabId: 12 });

@@ -172,8 +172,9 @@ test.describe("Stoplight extension release flows", () => {
       await targetPage.bringToFront();
 
       const armUpdate = await sidePanel.evaluate(async ({ portName, url }) => {
-        const tab = (await chrome.tabs.query({})).find((entry) => entry.url === url);
-        if (tab?.id === undefined) throw new Error("Could not identify the armed fixture tab.");
+        const tabId = (await chrome.debugger.getTargets())
+          .find((entry) => entry.type === "page" && entry.url === url)?.tabId;
+        if (tabId === undefined) throw new Error("Could not identify the armed fixture tab.");
 
         const port = chrome.runtime.connect({ name: portName });
         try {
@@ -186,7 +187,7 @@ test.describe("Stoplight extension release flows", () => {
               }
               if (initialTargetTimestamp === undefined) {
                 initialTargetTimestamp = event.state.armTarget.updatedAtMs;
-                port.postMessage({ type: "armActiveTab", expectedTabId: tab.id, expectedTabUrl: url });
+                port.postMessage({ type: "armActiveTab", expectedTabId: tabId, expectedTabUrl: url });
               } else if (event.state.armTarget.updatedAtMs !== initialTargetTimestamp) {
                 resolve(event);
               }

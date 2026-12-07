@@ -90,12 +90,6 @@ type ResolvedArmTarget = {
   tab: ArmableTab | null;
 };
 
-interface RuntimeEvaluateResponse {
-  result?: {
-    value?: unknown;
-  };
-}
-
 interface TabsApiLike {
   query(queryInfo: chrome.tabs.QueryInfo): Promise<ArmableTab[]>;
   get(tabId: number): Promise<ArmableTab | undefined>;
@@ -303,7 +297,7 @@ export class StoplightController {
       await this.deps.debuggerApi.attach(session, CDP_PROTOCOL_VERSION);
       attached = true;
 
-      const tabMetadata = await this.resolveTabMetadata(session, tab);
+      const tabMetadata = await this.resolveTabMetadata(session);
       if (generation !== this.sessionGeneration) {
         await this.safeDetach(targetTabId);
         return;
@@ -1118,52 +1112,22 @@ export class StoplightController {
     };
   }
 
-  private async resolveTabMetadata(
-    session: DebuggerTarget,
-    tab: ArmableTab,
-  ): Promise<{
+  // Reads the address again from the browser once the debugger is attached. Nothing
+  // runs in the page, so the answer matches what the panel showed (text fragments
+  // included) and does not wait for the page.
+  private async resolveTabMetadata(session: DebuggerTarget): Promise<{
     url: string | null;
     title: string | null;
     origin: string | null;
   }> {
-    const evaluatedUrl = await this.evaluateString(
-      session,
-      "typeof location === 'object' ? location.href : null",
-    );
-    const liveTab = evaluatedUrl ? tab : await this.deps.tabsApi.get(session.tabId);
-    const url = evaluatedUrl ?? liveTab?.url ?? null;
-    const title =
-      tab.title ??
-      (await this.evaluateString(
-        session,
-        "typeof document === 'object' ? document.title : null",
-      ));
+    const liveTab = await this.deps.tabsApi.get(session.tabId);
+    const url = liveTab?.url ?? null;
 
     return {
       url,
-      title,
+      title: liveTab?.title ?? null,
       origin: getOrigin(url),
     };
-  }
-
-  private async evaluateString(
-    session: DebuggerTarget,
-    expression: string,
-  ): Promise<string | null> {
-    try {
-      const response = (await this.deps.debuggerApi.sendCommand(
-        session,
-        "Runtime.evaluate",
-        {
-          expression,
-          returnByValue: true,
-        },
-      )) as RuntimeEvaluateResponse;
-      const value = response.result?.value;
-      return typeof value === "string" && value.length ? value : null;
-    } catch {
-      return null;
-    }
   }
 
   private async safeDetach(tabId: number): Promise<boolean> {

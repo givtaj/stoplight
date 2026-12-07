@@ -112,7 +112,7 @@ test.describe("Developer alpha lifecycle and retention", () => {
       const before = await readStorage(sidePanel);
       expect(JSON.stringify(before)).not.toContain(SYNTHETIC_BODY);
       const permissions = await sidePanel.evaluate(() => chrome.permissions.getAll());
-      expect(permissions.permissions?.sort()).toEqual(["activeTab", "debugger", "sidePanel", "storage", "tabs"]);
+      expect(permissions.permissions?.sort()).toEqual(["debugger", "sidePanel", "storage"]);
       expect(permissions.origins ?? []).toEqual([]);
 
       await arm(sidePanel, targetPage, server.origin);

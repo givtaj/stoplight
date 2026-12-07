@@ -16,8 +16,8 @@ flowchart LR
 
         subgraph ChromeAPIs["Chrome APIs"]
             Runtime["chrome.runtime\nport messaging"]
-            Debugger["chrome.debugger\nCDP Fetch + Network"]
-            Tabs["chrome.tabs\nactive tab lookup"]
+            Debugger["chrome.debugger\nCDP Fetch + Network, open page list"]
+            Tabs["chrome.tabs\nactive tab id lookup"]
             SessionStore["chrome.storage.session\nlive session state"]
             LocalStore["chrome.storage.local\nsaved preferences"]
             SidePanelAPI["chrome.sidePanel\nopen on action click"]
