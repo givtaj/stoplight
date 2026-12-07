@@ -4,7 +4,9 @@ All notable changes to this project should be recorded in this file.
 
 The format is based on Keep a Changelog, adapted for the current pre-release phase.
 
-## [Unreleased]
+## [0.1.0-alpha.6] - 2026-12-07
+
+GitHub prerelease. The Chrome Web Store still serves alpha.5 until this version passes Store review. [Release notes](docs/release/release-status.md#v010-alpha6)
 
 - **Continue Edited** replaces only what you changed. Headers and body bytes you left alone go out exactly as Chrome holds them, so a header edit no longer rewrites a CRLF, binary or multipart body, and no longer adds `Content-Length: 0` to a `GET`.
 - Requests without a body are editable. Headers stay editable when the body is inspect-only. A body that is not valid UTF-8 is labelled binary and continues unchanged.
@@ -13,6 +15,8 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 - The allowlist is saved for the site the panel names, including after the armed tab moves to another site and after **Detach**. Lines that are not valid origins are named, and nothing is saved until they are corrected.
 - GraphQL, NDJSON, YAML and AWS JSON bodies are editable text.
 - The [request support guide](docs/request-support.md) now lists two limits: requests on pages controlled by a service worker or inside cross-site iframes are not intercepted, and header edits do not survive a 307 or 308 redirect.
+- Stoplight now requests three permissions: `debugger`, `sidePanel` and `storage`. Pages opened from a text-fragment link, or with a user name and password in the address, can be armed, and Stoplight no longer runs a script in the page to check its address.
+- If a preview fails while Chrome holds a request, Stoplight keeps the request in the queue. Editing stays disabled, and **Continue Unchanged** sends the original.
 
 ## [0.1.0-alpha.5] - 2026-12-01
 
