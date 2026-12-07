@@ -11,7 +11,7 @@
     "48": "assets/stoplight-48.png",
     "128": "assets/stoplight-128.png"
   },
-  "permissions": ["debugger", "sidePanel", "storage", "activeTab", "tabs"],
+  "permissions": ["debugger", "sidePanel", "storage"],
   "action": {
     "default_title": "Stoplight",
     "default_icon": {
