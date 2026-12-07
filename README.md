@@ -2,7 +2,7 @@
 
 Pause an outgoing Fetch or XHR request in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request.
 
-**[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Alpha.4 release notes](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.4)
+**[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Alpha.5 release notes](docs/release/release-status.md#chrome-web-store-alpha5)
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/screenshots/alpha.4/readme-demo-mobile.png">
@@ -11,15 +11,18 @@ Pause an outgoing Fetch or XHR request in one Chrome tab. Inspect its headers an
 
 [Full screenshot of the paused edit](docs/screenshots/alpha.4/01-held-edit.jpg) · [Saved note after reload](docs/screenshots/alpha.4/02-after-reload.jpg)
 
-Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Debugger API to hold requests until you continue them or detach. [Permissions](docs/store/chrome-web-store-copy.md#permission-explanation) · [Data handling](docs/privacy/data-handling.md)
+Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Debugger API to hold requests until you continue them or detach. It requests three permissions: `debugger`, `sidePanel` and `storage`. [Permissions](docs/store/chrome-web-store-copy.md#permission-explanation) · [Data handling](docs/privacy/data-handling.md)
 
 ## Try it with a note
 
 1. Open [TestYard Notes](https://testyard.onrender.com/practice/notes) and choose **Quick login (demo account)** if prompted.
 2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows TestYard, then choose **Arm Current Tab**.
 3. Enter `Red light` in the website’s **Title** field and choose **Add note**. Stoplight holds the outgoing `POST /api/notes`.
-4. In Stoplight, select the POST, change only the JSON `title` to `Green light`, and choose **Continue Edited**. Select the follow-up `GET /api/notes` and choose **Continue Unchanged** to let the site refresh its list.
-5. Choose **Detach** and reload TestYard. The saved note reads **Green light**. [See the store-installed test](docs/release/release-status.md#first-chrome-web-store-release)
+4. With the POST selected, change only its JSON `title` to `Green light`. In alpha.5, you can select **Show the saved title from TestYard’s POST reply** to see what the server returns. Choose **Continue Edited**.
+5. TestYard now asks for its list with `GET /api/notes`. Stoplight selects that GET if it is next in the queue. Choose **Continue Unchanged** for the GET so the page can display the saved **Green light** note.
+6. Choose **Detach** beside the debugger status and reload TestYard. The saved title still reads **Green light**. [Earlier alpha.4 Store-installed walkthrough](docs/release/release-status.md#first-chrome-web-store-release)
+
+To see both sides of an edit on your own machine, run the [local order demo](demo/README.md) and compare the form with the order the server received.
 
 ## Install the Developer Alpha
 
@@ -76,10 +79,12 @@ The release workflow treats both `extension/src/generated/stoplight_wasm/` and `
 5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch/XHR request from the page.
 6. Select a request to inspect headers and body.
 7. Edit the request if needed.
-8. Use Continue Unchanged, Continue Edited, or Play All.
+8. Use **Continue Unchanged**, **Continue Edited**, or **Play All Originals**.
 9. Detach when you are done.
 
-Continue Unchanged and Play All send the original requests; Play All does not apply unsent editor drafts. Continue Edited applies the selected request's draft. Detach ends interception and may let held original requests proceed; it is not a cancel operation.
+**Continue Unchanged** sends the selected original. **Continue Edited** sends the selected draft. **Play All Originals** sends every queued original in order and discards its draft.
+
+An armed tab shows **Armed** and keeps its queue and drafts. Closing the panel clears the panel's drafts but keeps interception active. Reopen it to handle the queue. Choosing **Detach** or **Switch to this tab** ends interception on the previous tab, discards its drafts and can release held originals.
 
 ### Origin allowlist and missing requests
 
@@ -96,7 +101,7 @@ Enter one origin per line: scheme, hostname and port when non-default, without a
 
 Chrome may send an `OPTIONS` request before a cross-origin API call. When the queue labels it **CORS preflight**, select it to see which method Chrome wants to send. Choose **Continue Unchanged**. If the server permits the method, look for the follow-up request in the queue and select it to inspect or edit its payload.
 
-If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. Static images, scripts and stylesheets continue automatically. The [local demo](demo/README.md) provides a controlled first test.
+If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. Static images, scripts and stylesheets continue automatically. The [request support guide](docs/request-support.md) covers missing requests, editable payloads and inspect-only uploads.
 
 ## Unpacked Alpha Updates, Recovery and Removal
 
@@ -112,11 +117,13 @@ Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stopli
 
 - Chrome-only, MV3-only.
 - Single active tab only.
-- Review the website target shown by the panel before arming. Known unsupported URLs are rejected before attachment. If Chrome initially hides the URL, Stoplight validates it after the requested attachment and before enabling interception.
+- Review the website target shown by the panel before arming. Known unsupported URLs are rejected before attachment. Stoplight reads the tab’s URL again after the requested attachment and before enabling interception, and does not arm the tab if the URL changed or Chrome does not report it.
 - Manual interception only, with no presets or automation.
 - Request editing is outgoing-only.
 - Responses are not editable.
-- Multipart and bodies declared with nontext content types are inspect-only; their headers and bodies can only continue unchanged. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
+- Multipart bodies, bodies declared with nontext content types, bodies that are not valid UTF-8 and bodies Chrome cannot show in full are inspect-only: the body continues unchanged, and the request’s headers can still be edited. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
+- Requests on a page controlled by a service worker, and requests made inside a cross-site iframe, are not intercepted. They are sent without appearing in the queue.
+- A header edit does not survive a 307 or 308 redirect. Chrome sends the redirected request with the page’s original headers. [What happens to held requests?](docs/request-support.md#what-happens-to-held-requests)
 - Static assets are auto-continued and are not part of the paused queue in v0.1.
 - A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.
 - DevTools behavior depends on Chrome: in the tested Chrome 156 session it coexisted with Stoplight and continuation still worked. If Chrome detaches the debugger, Stoplight displays the detached state.
@@ -124,6 +131,8 @@ Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stopli
 ## Release Workflow
 
 Release acceptance is tracked in the [release status](docs/release/release-status.md) and [alpha pass/fail thresholds](docs/release/v0.1-qa-package.md#public-alpha-contract--2026-11-06).
+
+For changes to permissions, tab observation, storage or forwarding, compare the affected data flows with the [Limited Use commitments](docs/privacy/data-handling.md#limited-use) and the Store disclosures. After building, run `npm run test:e2e -- data-use.spec.ts` from `extension/` to check storage, forwarding, connection restrictions and observation after panel closure. [Data-use tests](extension/tests/e2e/data-use.spec.ts)
 
 The release build is source-driven:
 

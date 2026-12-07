@@ -4,6 +4,7 @@ import {
   SESSION_STORAGE_KEY,
   type ArmTargetSnapshot,
   type ContinueBuildInput,
+  type HeaderDraft,
   type PanelCommand,
   type RequestRecord,
   type SessionEvent,
@@ -11,11 +12,27 @@ import {
   type StoplightPreferences,
   type WorkerEvent,
 } from "../shared/types";
-import { getOrigin, headersToText, normalizeOrigins, parseHeaderText } from "../shared/utils";
+import {
+  allowlistSiteOrigin,
+  getOrigin,
+  headersToText,
+  httpOrigin,
+  normalizeNewlines,
+  normalizeOrigins,
+  parseHeaderText,
+  requestPathLabel,
+  restoreOriginalNewlines,
+  sameHeaders,
+} from "../shared/utils";
+import { isExampleNote } from "../shared/example";
 import type { StoplightWasmApi } from "../shared/wasm";
+import { ExampleReceipt } from "./example-receipt";
 
 const CDP_PROTOCOL_VERSION = "1.3";
 const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
+// After a page load, an old page with a slow unload handler can let go of its
+// requests a little later. Held requests are re-checked for this long.
+const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 
 type DebuggerTarget = { tabId: number; sessionId?: string };
 
@@ -27,6 +44,7 @@ interface PausedRequestEvent {
     headers: Record<string, string | number | boolean>;
     postData?: string;
     hasPostData?: boolean;
+    postDataEntries?: Array<{ bytes?: string }>;
   };
   resourceType?: string;
   networkId?: string;
@@ -41,7 +59,12 @@ interface PendingRequest {
 interface BodyCapture {
   text: string | null;
   status: "complete" | "unavailable" | "truncated";
+  // "binary": the exact bytes are not valid UTF-8. "unverified": Chrome did not
+  // expose the exact bytes, so its text preview may have dropped some of them.
+  fidelity?: "binary" | "unverified";
 }
+
+type ContinueOutcome = "continued" | "cancelled" | "failed";
 
 interface StorageAreaLike {
   get(
@@ -67,14 +90,10 @@ type ResolvedArmTarget = {
   tab: ArmableTab | null;
 };
 
-interface RuntimeEvaluateResponse {
-  result?: {
-    value?: unknown;
-  };
-}
-
 interface TabsApiLike {
   query(queryInfo: chrome.tabs.QueryInfo): Promise<ArmableTab[]>;
+  get(tabId: number): Promise<ArmableTab | undefined>;
+  watchActiveTab(onChange: () => void): () => void;
 }
 
 export interface ControllerDependencies {
@@ -91,20 +110,39 @@ export class StoplightController {
   private preferences: StoplightPreferences = { allowlistsByOrigin: {} };
   private readonly pendingRequests = new Map<string, PendingRequest>();
   private readonly subscribers = new Set<(event: WorkerEvent) => void>();
+  private stopWatchingActiveTab?: () => void;
+  private targetRefreshGeneration = 0;
   private readonly continuingRequests = new Map<string, number>();
   private pauseQueue: Promise<void> = Promise.resolve();
   private stateWrite: Promise<void> = Promise.resolve();
   private sessionGeneration = 0;
+  private detachIntent?: { tabId: number; reason: string };
   private armInFlight = false;
   private playAllInFlight = false;
+  private exampleReceipt?: ExampleReceipt;
+  private readonly documentLoads = new Set<string>();
+  private recheckHeldUntilMs = 0;
+  private heldRequestCheck: Promise<void> = Promise.resolve();
+  private heldRequestCheckQueued = false;
 
   constructor(private readonly deps: ControllerDependencies) {}
 
   subscribe(listener: (event: WorkerEvent) => void): () => void {
     this.subscribers.add(listener);
+    if (!this.stopWatchingActiveTab) {
+      this.stopWatchingActiveTab = this.deps.tabsApi.watchActiveTab(() => {
+        if (this.subscribers.size) void this.refreshArmTarget();
+      });
+    }
     listener({ type: "state", state: this.state });
     return () => {
       this.subscribers.delete(listener);
+      if (!this.subscribers.size && this.stopWatchingActiveTab) {
+        this.clearExampleReceipt();
+        this.stopWatchingActiveTab();
+        this.stopWatchingActiveTab = undefined;
+        this.targetRefreshGeneration += 1;
+      }
     };
   }
 
@@ -161,25 +199,29 @@ export class StoplightController {
         await this.armActiveTab(command.expectedTabId, command.expectedTabUrl);
         return;
       case "detach":
-        await this.detach("canceled_by_user");
+        await this.detach("detached_from_panel");
         return;
       case "continueUnchanged":
         await this.continueRequest(command.requestId);
         return;
       case "continueRequest":
-        await this.continueRequest(command.requestId, command.headerText, command.bodyText);
+        await this.continueRequest(command.requestId, command.headerText, command.bodyText, command.confirmExample);
         return;
       case "continueAll":
         await this.continueAll();
         return;
       case "updateAllowlist":
-        await this.updateAllowlist(command.origins);
+        await this.updateAllowlist(command.origins, command.siteOrigin);
         return;
     }
   }
 
   async refreshArmTarget(): Promise<void> {
-    const target = await this.resolveCurrentArmTarget();
+    const generation = ++this.targetRefreshGeneration;
+    const target = await this.resolveCurrentArmTarget(generation);
+    if (generation !== this.targetRefreshGeneration) {
+      return;
+    }
     await this.transition({
       type: "updateArmTarget",
       armTarget: target.snapshot,
@@ -229,6 +271,10 @@ export class StoplightController {
       return;
     }
 
+    if (target.tab.id === this.state.tabId && this.state.debuggerStatus === "attached") {
+      return;
+    }
+
     if (this.state.tabId && !["idle", "detached"].includes(this.state.debuggerStatus)) {
       if (!await this.detach("replaced_by_new_session")) {
         return;
@@ -251,7 +297,7 @@ export class StoplightController {
       await this.deps.debuggerApi.attach(session, CDP_PROTOCOL_VERSION);
       attached = true;
 
-      const tabMetadata = await this.resolveTabMetadata(session, tab);
+      const tabMetadata = await this.resolveTabMetadata(session);
       if (generation !== this.sessionGeneration) {
         await this.safeDetach(targetTabId);
         return;
@@ -324,31 +370,51 @@ export class StoplightController {
   }
 
   async detach(reason: string): Promise<boolean> {
+    this.exampleReceipt?.finish(null);
     const tabId = this.state.tabId;
     if (!tabId) {
       this.sessionGeneration += 1;
       return true;
     }
 
+    const generation = this.sessionGeneration;
+    const intent = { tabId, reason };
+    this.detachIntent = intent;
     try {
       await this.deps.debuggerApi.detach({ tabId });
     } catch (error) {
+      if (generation !== this.sessionGeneration) {
+        return true;
+      }
       if (!isAlreadyDetached(error)) {
         this.emitError(`Could not detach: ${toErrorMessage(error)}. Retry Detach to release interception.`);
         return false;
       }
+    } finally {
+      if (this.detachIntent === intent) {
+        this.detachIntent = undefined;
+      }
     }
 
+    if (generation === this.sessionGeneration) {
+      await this.finishDetach(reason);
+    }
+    return true;
+  }
+
+  private async finishDetach(reason: string): Promise<void> {
+    this.clearExampleReceipt();
     this.sessionGeneration += 1;
     this.pauseQueue = Promise.resolve();
     this.pendingRequests.clear();
     this.continuingRequests.clear();
+    this.documentLoads.clear();
+    this.recheckHeldUntilMs = 0;
     await this.transition({
       type: "debuggerDetached",
       reason,
       timestampMs: this.now(),
     });
-    return true;
   }
 
   async handleDebuggerEvent(
@@ -356,8 +422,17 @@ export class StoplightController {
     method: string,
     params: unknown,
   ): Promise<void> {
-    if (method !== "Fetch.requestPaused" || source.tabId !== this.state.tabId
+    if (source.tabId !== this.state.tabId
       || !["attached", "arming"].includes(this.state.debuggerStatus)) {
+      return;
+    }
+
+    if (method !== "Fetch.requestPaused") {
+      const receipt = this.exampleReceipt;
+      if (receipt && receipt.session.tabId === source.tabId && receipt.session.sessionId === this.toSession(source).sessionId) {
+        await receipt.onNetworkEvent(method, params);
+      }
+      await this.onPageNetworkEvent(method, params);
       return;
     }
 
@@ -381,27 +456,7 @@ export class StoplightController {
       if (generation !== this.sessionGeneration) {
         return;
       }
-      const request = this.deps.wasm.normalizeRequest({
-        id: paused.requestId,
-        networkId: paused.networkId ?? null,
-        url: paused.request.url,
-        method: paused.request.method,
-        resourceType: paused.resourceType ?? "Other",
-        headers: Object.entries(paused.request.headers ?? {}).map(([name, value]) => ({
-          name,
-          value: String(value),
-        })),
-        postData: capture.text,
-        timestampMs: receivedAtMs,
-      });
-      request.body.captureStatus = capture.status;
-      if (capture.status !== "complete") {
-        request.body.editable = false;
-        request.body.reason = capture.status === "truncated"
-          ? "Body capture is truncated. This request can only continue unchanged."
-          : request.body.reason ?? "Body capture is unavailable. This request can only continue unchanged.";
-      }
-
+      const request = this.describePausedRequest(paused, capture, receivedAtMs);
       this.pendingRequests.set(paused.requestId, { session, request });
       await this.transition({
         type: "queueRequest",
@@ -423,24 +478,22 @@ export class StoplightController {
     source: chrome.debugger.Debuggee,
     reason: string,
   ): Promise<void> {
-    if (source.tabId !== this.state.tabId) {
+    if (source.tabId !== this.state.tabId || this.state.debuggerStatus === "detached") {
       return;
     }
 
-    this.sessionGeneration += 1;
-    this.pauseQueue = Promise.resolve();
-    this.pendingRequests.clear();
-    this.continuingRequests.clear();
-    await this.transition({
-      type: "debuggerDetached",
-      reason,
-      timestampMs: this.now(),
-    });
+    const intent = this.detachIntent;
+    const detachReason = reason === "canceled_by_user" && intent && intent.tabId === source.tabId
+      ? intent.reason
+      : reason;
+    await this.finishDetach(detachReason);
   }
 
-  async updateAllowlist(origins: string[]): Promise<void> {
+  async updateAllowlist(origins: string[], siteOrigin?: string | null): Promise<void> {
     const nextAllowlist = normalizeOrigins(origins);
-    const currentSiteOrigin = getOrigin(this.state.tabUrl);
+    // Save under the site the panel showed for this list. The URL captured at arm
+    // time goes stale when the armed tab navigates and after a detach.
+    const currentSiteOrigin = httpOrigin(siteOrigin) ?? allowlistSiteOrigin(this.state);
 
     if (currentSiteOrigin) {
       this.preferences.allowlistsByOrigin[currentSiteOrigin] = nextAllowlist.length
@@ -464,10 +517,19 @@ export class StoplightController {
     requestId: string,
     headerText?: string,
     bodyText?: string,
+    confirmExample = false,
   ): Promise<void> {
     const generation = this.sessionGeneration;
-    const continued = await this.dispatchContinue(requestId, headerText, bodyText);
-    if (!continued || generation !== this.sessionGeneration) {
+    const held = this.pendingRequests.get(requestId)?.request;
+    const outcome = await this.dispatchContinue(requestId, headerText, bodyText, confirmExample);
+    if (outcome === "failed" || generation !== this.sessionGeneration) {
+      return;
+    }
+
+    if (outcome === "cancelled") {
+      await this.discardRequests([requestId]);
+      const label = held ? `${held.method} ${requestPathLabel(held.url)}` : "This request";
+      this.emitError(`${label} was cancelled by the page before it could be sent, for example by a reload. It was removed from the queue.`);
       return;
     }
 
@@ -494,82 +556,124 @@ export class StoplightController {
     const generation = this.sessionGeneration;
     const requestIds = this.state.queue.map((request) => request.id);
     const continued: string[] = [];
+    const cancelled: string[] = [];
 
     for (const requestId of requestIds) {
       if (generation !== this.sessionGeneration) {
         return;
       }
-      const didContinue = await this.dispatchContinue(requestId);
-      if (didContinue) {
+      const outcome = await this.dispatchContinue(requestId);
+      if (outcome === "continued") {
         continued.push(requestId);
+      } else if (outcome === "cancelled") {
+        // The page gave up on this one. Carry on with the rest of the queue.
+        cancelled.push(requestId);
       }
     }
 
-    if (!continued.length || generation !== this.sessionGeneration) {
+    if (generation !== this.sessionGeneration) {
       return;
     }
 
-    await this.transition({
-      type: "continueAll",
-      requestIds: continued,
-      timestampMs: this.now(),
-    });
+    await this.discardRequests(cancelled);
+    if (continued.length && generation === this.sessionGeneration) {
+      await this.transition({
+        type: "continueAll",
+        requestIds: continued,
+        timestampMs: this.now(),
+      });
+    }
+    if (cancelled.length && generation === this.sessionGeneration) {
+      this.emitError(cancelled.length === 1
+        ? "1 held request had already been cancelled by the page and was removed from the queue."
+        : `${cancelled.length} held requests had already been cancelled by the page and were removed from the queue.`);
+    }
   }
 
   private async dispatchContinue(
     requestId: string,
     headerText?: string,
     bodyText?: string,
-  ): Promise<boolean> {
+    confirmExample = false,
+  ): Promise<ContinueOutcome> {
     const pending = this.pendingRequests.get(requestId);
     if (this.continuingRequests.has(requestId)) {
-      return false;
+      return "failed";
     }
     if (!pending) {
       this.emitError(`Request ${requestId} is no longer paused.`);
-      return false;
+      return "failed";
     }
 
+    const { request } = pending;
     const hasDraft = headerText !== undefined || bodyText !== undefined;
     const generation = this.sessionGeneration;
-    if (hasDraft && !pending.request.body.editable) {
-      this.emitError("This request is inspect-only and can only continue unchanged.");
-      return false;
-    }
 
+    let receipt: ExampleReceipt | undefined;
     try {
       this.continuingRequests.set(requestId, generation);
-      if (!hasDraft) {
-        // Let Chrome retain the original headers and bytes, including multipart
-        // file parts and binary data that CDP may not expose as text.
-        await this.deps.debuggerApi.sendCommand(pending.session, "Fetch.continueRequest", {
-          requestId,
-        });
-      } else {
+      // Send only what the user changed. Anything left alone stays exactly as
+      // Chrome holds it: header order and casing, and every body byte, including
+      // multipart file parts and binary data that CDP may not expose as text.
+      let editedHeaders: HeaderDraft[] | null = null;
+      if (headerText !== undefined && headerText !== request.headerText) {
+        const parsed = parseHeaderText(headerText);
+        if (!sameHeaders(parsed, request.headers)) {
+          editedHeaders = parsed;
+        }
+      }
+      // The body editor reports every line break as LF, so a draft that differs
+      // from the original only by CRLF versus LF has not been edited.
+      const bodyEdited = bodyText !== undefined
+        && normalizeNewlines(bodyText) !== normalizeNewlines(request.body.text);
+      if (bodyEdited && !request.body.editable) {
+        this.emitError("This body is inspect-only and can only be sent unchanged. Header edits are still sent.");
+        return "failed";
+      }
+      if (editedHeaders && !request.headers.length) {
+        this.emitError("This request has no header preview, so it is inspect-only and can only continue unchanged.");
+        return "failed";
+      }
+
+      const overrides: { headers?: HeaderDraft[]; postData?: string } = {};
+      if (editedHeaders || bodyEdited) {
         const input: ContinueBuildInput = {
           requestId,
-          headers: parseHeaderText(headerText ?? pending.request.headerText),
+          headers: editedHeaders ?? request.headers,
           body: {
-            ...pending.request.body,
-            text: bodyText ?? pending.request.body.text,
+            ...request.body,
+            text: bodyEdited ? restoreOriginalNewlines(bodyText ?? "", request.body.text) : request.body.text,
           },
         };
         const command = this.deps.wasm.buildContinuePayload(input);
-        const postData = bodyText === "" ? "" : command.postDataBase64;
-        await this.deps.debuggerApi.sendCommand(pending.session, "Fetch.continueRequest", {
-          requestId: command.requestId,
-          headers: command.headers,
-          ...(postData !== null ? { postData } : {}),
-        });
+        if (editedHeaders) {
+          overrides.headers = command.headers;
+        }
+        if (bodyEdited) {
+          overrides.postData = command.postDataBase64 ?? "";
+        }
       }
+      if (hasDraft && confirmExample && this.subscribers.size && isExampleNote(this.state.tabUrl, request)) {
+        receipt = this.startExampleReceipt(pending);
+      }
+      await this.deps.debuggerApi.sendCommand(pending.session, "Fetch.continueRequest", {
+        requestId,
+        ...overrides,
+      });
       if (generation !== this.sessionGeneration) {
-        return false;
+        return "failed";
       }
       this.pendingRequests.delete(requestId);
-      return true;
+      receipt?.didContinue();
+      return "continued";
     } catch (error) {
+      receipt?.finish(null);
+      if (isInvalidInterception(error)) {
+        // Chrome no longer holds this request: the page cancelled it first.
+        return generation === this.sessionGeneration ? "cancelled" : "failed";
+      }
       this.emitError(toErrorMessage(error));
-      return false;
+      return "failed";
     } finally {
       if (this.continuingRequests.get(requestId) === generation) {
         this.continuingRequests.delete(requestId);
@@ -577,41 +681,248 @@ export class StoplightController {
     }
   }
 
+  private startExampleReceipt({ request, session }: PendingRequest): ExampleReceipt | undefined {
+    const { id, networkId, url } = request;
+    const pageUrl = this.state.tabUrl;
+    const report = (title: string | null) => {
+      this.exampleReceipt = undefined;
+      for (const subscriber of this.subscribers) {
+        subscriber({ type: "exampleReceipt", requestId: id, tabId: session.tabId, title });
+      }
+    };
+    this.exampleReceipt?.finish(null);
+    if (!networkId) {
+      report(null);
+      return undefined;
+    }
+    const receipt = new ExampleReceipt(
+      session, networkId, url,
+      async () => (await this.deps.tabsApi.get(session.tabId))?.url === pageUrl,
+      () => this.deps.debuggerApi.sendCommand(session, "Network.getResponseBody", { requestId: networkId }),
+      report,
+    );
+    this.exampleReceipt = receipt;
+    return receipt;
+  }
+
+  private clearExampleReceipt(): void {
+    this.exampleReceipt?.dispose();
+    this.exampleReceipt = undefined;
+  }
+
+  private describePausedRequest(paused: PausedRequestEvent, capture: BodyCapture, receivedAtMs: number): RequestRecord {
+    const metadata = {
+      id: paused.requestId,
+      networkId: paused.networkId ?? null,
+      url: paused.request.url,
+      method: paused.request.method,
+      resourceType: paused.resourceType ?? "Other",
+    };
+    let request: RequestRecord;
+    try {
+      request = this.deps.wasm.normalizeRequest({
+        ...metadata,
+        headers: Object.entries(paused.request.headers ?? {}).map(([name, value]) => ({
+          name,
+          value: String(value),
+        })),
+        postData: capture.text,
+        timestampMs: receivedAtMs,
+      });
+    } catch {
+      // Chrome still holds the original bytes. Keep its request ID actionable even without a preview.
+      return {
+        ...metadata,
+        origin: getOrigin(metadata.url),
+        createdAtMs: receivedAtMs,
+        headers: [],
+        headerText: "",
+        body: {
+          kind: "empty",
+          text: "",
+          editable: false,
+          captureStatus: "unavailable",
+          encoding: null,
+          reason: null,
+          contentType: null,
+        },
+      };
+    }
+
+    request.body.captureStatus = capture.status;
+    if (capture.status !== "complete") {
+      request.body.editable = false;
+      request.body.reason = capture.status === "truncated"
+        ? "Body capture is truncated, so the body is inspect-only."
+        : request.body.reason ?? "Body capture is unavailable, so the body is inspect-only.";
+    } else if (capture.fidelity === "binary" && request.body.editable) {
+      // Chrome's text preview has already dropped the bytes that are not valid
+      // UTF-8. Sending that text back would corrupt the body.
+      request.body.kind = "binary";
+      request.body.editable = false;
+      request.body.reason = "This body is not valid UTF-8 text, so it is shown as binary and is inspect-only.";
+    } else if (capture.fidelity === "unverified" && request.body.editable) {
+      request.body.editable = false;
+      request.body.reason = "Chrome did not expose this body's exact bytes, so the body is inspect-only.";
+    }
+    return request;
+  }
+
   private async resolvePostData(
     session: DebuggerTarget,
     paused: PausedRequestEvent,
   ): Promise<BodyCapture> {
-    const contentLengthText = Object.entries(paused.request.headers)
+    const { request } = paused;
+    // Chrome sets hasPostData only on a request that carries a body. A bodyless
+    // DELETE, POST or GET arrives without the flag and without postData.
+    if (!request.postData && request.hasPostData !== true) {
+      return { text: "", status: "complete" };
+    }
+
+    const contentLengthText = Object.entries(request.headers)
       .find(([name]) => name.toLowerCase() === "content-length")?.[1];
     const contentLength = contentLengthText === undefined ? null : Number(contentLengthText);
-    let text = paused.request.postData;
-    if (typeof text !== "string" && paused.networkId && paused.request.hasPostData !== false) {
+    let text = typeof request.postData === "string" ? request.postData : undefined;
+    // Chrome's postData text silently drops bytes that are not valid UTF-8, so
+    // only the exact bytes can show whether that text is safe to offer for editing.
+    let bytes = readPostDataEntries(request.postDataEntries);
+    let exactText = false;
+    if ((bytes === null || bytes === "incomplete") && paused.networkId) {
+      // This lookup leaves file contents out, so it can only vouch for a body
+      // when the paused event carried no byte entries at all.
+      const entriesMissing = bytes === null;
       try {
         const response = (await this.deps.debuggerApi.sendCommand(
           session, "Network.getRequestPostData", { requestId: paused.networkId },
-        )) as { postData?: string } | undefined;
-        text = response?.postData;
+        )) as { postData?: string; base64Encoded?: boolean } | undefined;
+        if (typeof response?.postData === "string") {
+          if (response.base64Encoded !== true) {
+            text = response.postData;
+            exactText = entriesMissing && response.base64Encoded === false;
+          } else if (entriesMissing) {
+            // Chrome answers in base64 when the body is not valid UTF-8.
+            bytes = decodeBase64(response.postData);
+          }
+        }
       } catch {
         // Missing capture must not be interpreted as an editable empty body.
       }
     }
-    if (typeof text !== "string") {
-      const bodyless = paused.request.hasPostData === false
-        || (paused.request.hasPostData !== true && (contentLength === 0
-          || ["GET", "HEAD"].includes(paused.request.method.toUpperCase())));
-      return bodyless ? { text: "", status: "complete" } : { text: null, status: "unavailable" };
+
+    let fidelity: BodyCapture["fidelity"];
+    if (bytes instanceof Uint8Array) {
+      const decoded = decodeUtf8(bytes);
+      if (decoded === null) {
+        fidelity = "binary";
+        text ??= "";
+      } else {
+        text = decoded;
+        exactText = true;
+      }
+    } else if (!exactText) {
+      fidelity = "unverified";
     }
-    const byteLength = new TextEncoder().encode(text).length;
-    if (byteLength > MAX_BODY_PREVIEW_BYTES) {
+    if (typeof text !== "string") {
+      return { text: null, status: "unavailable" };
+    }
+
+    const byteLength = bytes instanceof Uint8Array ? bytes.length : new TextEncoder().encode(text).length;
+    if (bytes === "oversized" || byteLength > MAX_BODY_PREVIEW_BYTES) {
       return { text: text.slice(0, MAX_BODY_PREVIEW_BYTES / 4), status: "truncated" };
     }
     if (contentLength !== null && Number.isFinite(contentLength) && contentLength > byteLength) {
       return { text, status: text.length ? "truncated" : "unavailable" };
     }
-    if (text === "" && paused.request.hasPostData === true && contentLength !== 0) {
+    if (text === "" && request.hasPostData === true && contentLength !== 0 && !(bytes instanceof Uint8Array)) {
+      // A body exists but none of it could be read. That is not an empty body.
       return { text: null, status: "unavailable" };
     }
-    return { text, status: "complete" };
+    return { text, status: "complete", ...(fidelity ? { fidelity } : {}) };
+  }
+
+  /** Network events that can mean the page has abandoned requests Stoplight still holds. */
+  private async onPageNetworkEvent(method: string, params: unknown): Promise<void> {
+    const networkId = (params as { requestId?: unknown } | null)?.requestId;
+    if (typeof networkId !== "string") {
+      return;
+    }
+    if (method === "Network.requestWillBeSent") {
+      if ((params as { type?: unknown }).type === "Document") {
+        this.documentLoads.add(networkId);
+      }
+      return;
+    }
+    // A reload or navigation replaces the page that made the held requests.
+    // Chrome does not always report those requests as failed, so they are
+    // re-checked while the new page loads.
+    const finished = method === "Network.loadingFailed" || method === "Network.loadingFinished";
+    if (this.documentLoads.has(networkId) && (finished || method === "Network.responseReceived")) {
+      this.recheckHeldUntilMs = this.now() + CANCELLED_REQUEST_RECHECK_MS;
+      if (finished) {
+        this.documentLoads.delete(networkId);
+      }
+    }
+    if (!finished) {
+      return;
+    }
+    const failedWhileHeld = method === "Network.loadingFailed"
+      && Array.from(this.pendingRequests.values()).some(({ request }) => request.networkId === networkId);
+    if (failedWhileHeld || (this.pendingRequests.size && this.now() <= this.recheckHeldUntilMs)) {
+      await this.discardCancelledRequests();
+    }
+  }
+
+  private discardCancelledRequests(): Promise<void> {
+    // One check at a time, and at most one more waiting behind it.
+    if (this.heldRequestCheckQueued) {
+      return this.heldRequestCheck;
+    }
+    this.heldRequestCheckQueued = true;
+    this.heldRequestCheck = this.heldRequestCheck.then(async () => {
+      this.heldRequestCheckQueued = false;
+      const generation = this.sessionGeneration;
+      const cancelled: string[] = [];
+      for (const [requestId, pending] of Array.from(this.pendingRequests)) {
+        const stillHeld = await this.isStillHeld(pending.session, requestId);
+        if (generation !== this.sessionGeneration) {
+          return;
+        }
+        if (!stillHeld && this.pendingRequests.has(requestId) && !this.continuingRequests.has(requestId)) {
+          cancelled.push(requestId);
+        }
+      }
+      await this.discardRequests(cancelled);
+    }).catch(() => undefined);
+    return this.heldRequestCheck;
+  }
+
+  private async isStillHeld(session: DebuggerTarget, requestId: string): Promise<boolean> {
+    try {
+      // A request paused before it is sent has no response yet, so Chrome
+      // refuses this read either way and changes nothing. Only its error differs:
+      // "Invalid InterceptionId" means the page already cancelled the request.
+      // Network.loadingFailed alone cannot tell, because Chrome also reports it
+      // for a keepalive request that outlives its page and can still be sent.
+      await this.deps.debuggerApi.sendCommand(session, "Fetch.getResponseBody", { requestId });
+      return true;
+    } catch (error) {
+      return !isInvalidInterception(error);
+    }
+  }
+
+  /** Drops requests the page cancelled. They were never sent, so they do not count as forwarded. */
+  private async discardRequests(requestIds: string[]): Promise<void> {
+    if (!requestIds.length) {
+      return;
+    }
+    for (const requestId of requestIds) {
+      this.pendingRequests.delete(requestId);
+    }
+    await this.transition({
+      type: "discardRequests",
+      requestIds,
+      timestampMs: this.now(),
+    });
   }
 
   private shouldPause(paused: PausedRequestEvent): boolean {
@@ -638,12 +949,16 @@ export class StoplightController {
     };
   }
 
-  private async resolveCurrentArmTarget(): Promise<ResolvedArmTarget> {
+  private async resolveCurrentArmTarget(refreshGeneration?: number): Promise<ResolvedArmTarget> {
     const [activeTab] = await this.deps.tabsApi.query({
       active: true,
       lastFocusedWindow: true,
     });
     const activeSnapshot = this.snapshotArmTarget(activeTab, "activeTab");
+    // A closed panel or newer refresh no longer needs a fallback tab query.
+    if (refreshGeneration !== undefined && refreshGeneration !== this.targetRefreshGeneration) {
+      return { snapshot: activeSnapshot, tab: null };
+    }
 
     if (activeSnapshot.status === "ready") {
       return { snapshot: activeSnapshot, tab: activeTab };
@@ -797,52 +1112,22 @@ export class StoplightController {
     };
   }
 
-  private async resolveTabMetadata(
-    session: DebuggerTarget,
-    tab: ArmableTab,
-  ): Promise<{
+  // Reads the address again from the browser once the debugger is attached. Nothing
+  // runs in the page, so the answer matches what the panel showed (text fragments
+  // included) and does not wait for the page.
+  private async resolveTabMetadata(session: DebuggerTarget): Promise<{
     url: string | null;
     title: string | null;
     origin: string | null;
   }> {
-    const evaluatedUrl = await this.evaluateString(
-      session,
-      "typeof location === 'object' ? location.href : null",
-    );
-    const liveTab = evaluatedUrl ? tab : (await this.deps.tabsApi.query({})).find((candidate) => candidate.id === tab.id);
-    const url = evaluatedUrl ?? liveTab?.url ?? null;
-    const title =
-      tab.title ??
-      (await this.evaluateString(
-        session,
-        "typeof document === 'object' ? document.title : null",
-      ));
+    const liveTab = await this.deps.tabsApi.get(session.tabId);
+    const url = liveTab?.url ?? null;
 
     return {
       url,
-      title,
+      title: liveTab?.title ?? null,
       origin: getOrigin(url),
     };
-  }
-
-  private async evaluateString(
-    session: DebuggerTarget,
-    expression: string,
-  ): Promise<string | null> {
-    try {
-      const response = (await this.deps.debuggerApi.sendCommand(
-        session,
-        "Runtime.evaluate",
-        {
-          expression,
-          returnByValue: true,
-        },
-      )) as RuntimeEvaluateResponse;
-      const value = response.result?.value;
-      return typeof value === "string" && value.length ? value : null;
-    } catch {
-      return null;
-    }
   }
 
   private async safeDetach(tabId: number): Promise<boolean> {
@@ -866,12 +1151,40 @@ export class StoplightController {
 
   private async transition(event: SessionEvent): Promise<void> {
     this.state = this.deps.wasm.reduceSessionEvent(this.state, event);
+    if (event.type === "updateArmTarget" || event.type === "debuggerDetached") {
+      this.showAllowlistForShownSite();
+    }
     this.emitState();
     try {
       await this.persistState();
     } catch (error) {
       this.emitError(`Could not save session state: ${toErrorMessage(error)}. The visible session is still active in memory; use Detach before closing if interception is active.`);
     }
+  }
+
+  /**
+   * With no session active, the allowlist on screen is the one arming the shown
+   * site would use, not the list left over from the last session on another site.
+   */
+  private showAllowlistForShownSite(): void {
+    if (this.state.debuggerStatus !== "idle" && this.state.debuggerStatus !== "detached") {
+      return;
+    }
+    const site = allowlistSiteOrigin(this.state);
+    if (!site) {
+      return;
+    }
+    const stored = this.preferences.allowlistsByOrigin[site];
+    const originAllowlist = stored?.length ? stored : [site];
+    const shown = this.state.originAllowlist;
+    if (originAllowlist.length === shown.length && originAllowlist.every((origin, index) => origin === shown[index])) {
+      return;
+    }
+    this.state = this.deps.wasm.reduceSessionEvent(this.state, {
+      type: "updateAllowlist",
+      originAllowlist,
+      timestampMs: this.now(),
+    });
   }
 
   private async persistState(): Promise<void> {
@@ -914,6 +1227,71 @@ function toErrorMessage(error: unknown): string {
   }
 
   return typeof error === "string" ? error : "Unknown error";
+}
+
+function isInvalidInterception(error: unknown): boolean {
+  return /invalid interceptionid/i.test(toErrorMessage(error));
+}
+
+/**
+ * The exact body bytes from Fetch.requestPaused. Returns null when the event
+ * carried no entries, "incomplete" when some entries have no bytes (file-backed
+ * parts and streams) and "oversized" when the bytes exceed the preview limit.
+ */
+function readPostDataEntries(
+  entries: Array<{ bytes?: string }> | undefined,
+): Uint8Array | "oversized" | "incomplete" | null {
+  if (!Array.isArray(entries) || !entries.length) {
+    return null;
+  }
+  let encodedLength = 0;
+  for (const entry of entries) {
+    if (typeof entry?.bytes !== "string") {
+      return "incomplete";
+    }
+    encodedLength += entry.bytes.length;
+  }
+  if ((encodedLength / 4) * 3 > MAX_BODY_PREVIEW_BYTES + 3 * entries.length) {
+    return "oversized";
+  }
+
+  const parts: Uint8Array[] = [];
+  for (const entry of entries) {
+    const part = decodeBase64(entry.bytes ?? "");
+    if (!part) {
+      return "incomplete";
+    }
+    parts.push(part);
+  }
+  const bytes = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return bytes;
+}
+
+function decodeBase64(value: string): Uint8Array | null {
+  try {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/** Strict UTF-8: returns null rather than replacing or dropping invalid bytes. */
+function decodeUtf8(bytes: Uint8Array): string | null {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 function isAlreadyDetached(error: unknown): boolean {

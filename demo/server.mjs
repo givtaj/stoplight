@@ -199,6 +199,49 @@ function pageHtml() {
       font-size: 1.4rem;
     }
 
+    .example {
+      margin-top: 24px;
+      padding: 18px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .example p {
+      line-height: 1.5;
+      max-width: 72ch;
+    }
+
+    .example button {
+      justify-self: start;
+      color: #0d1612;
+      background: var(--green);
+      font-weight: 700;
+    }
+
+    .example button:disabled {
+      background: var(--line);
+      color: var(--text);
+      cursor: wait;
+    }
+
+    .comparison {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 36px;
+      margin: 0;
+    }
+
+    .comparison dt {
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .comparison dd {
+      margin: 4px 0 0;
+      font-family: ui-monospace, monospace;
+      overflow-wrap: anywhere;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: minmax(280px, 0.85fr) minmax(320px, 1.15fr);
@@ -321,29 +364,35 @@ function pageHtml() {
   </style>
 </head>
 <body>
-  <div class="shell">
+  <main class="shell">
     <header>
       <div>
-        <h1>Stoplight demo target</h1>
-        <p class="lede">Use this page with the unpacked Stoplight extension. API actions pause in the side panel before the server sees them; static images, scripts and stylesheets load without entering the queue.</p>
+        <h1>Stoplight local demo</h1>
+        <p class="lede">Pause an order on its way out of Chrome and see what your local server receives.</p>
       </div>
       <div class="status">
         <span>Server receipts</span>
-        <strong id="receipt-count">0</strong>
+        <strong id="receipt-count">${received.length}</strong>
       </div>
     </header>
 
-    <main class="grid">
+    <section class="panel example" aria-labelledby="example-title">
+      <h2 id="example-title">Change an order before it arrives</h2>
+      <p>Open Stoplight on this tab and choose <strong>Arm Current Tab</strong>. Send the JSON below.
+        In the held <code>POST /api/orders/draft</code>, change the status to <code>edited</code> and choose <strong>Continue Edited</strong>.</p>
+      <button id="send-json">Send editable JSON</button>
+      <dl class="comparison">
+        <div><dt>Original status</dt><dd id="original-status"></dd></div>
+        <div><dt>Received status</dt><dd><output id="received-status">No order sent</output></dd></div>
+      </dl>
+    </section>
+
+    <div class="grid">
       <section class="panel">
         <div class="panel-head">
-          <h2>Demo actions</h2>
-          <p>Arm this tab in Stoplight before sending requests.</p>
+          <h2>Try another request</h2>
         </div>
         <div class="actions">
-          <button id="send-json">
-            <strong>Send editable JSON</strong>
-            <span>Pause, edit header/body, then continue edited.</span>
-          </button>
           <button id="send-queue">
             <strong>Queue three requests</strong>
             <span>All three should wait; Play All forwards originals, ignoring unsent drafts.</span>
@@ -386,27 +435,47 @@ function pageHtml() {
       <section class="panel">
         <div class="panel-head">
           <h2>Event log</h2>
-          <p>Pending means the browser request has started but Stoplight has not continued it yet.</p>
+          <p>Each API call logs when it starts. Its receipt shows the bytes the server received.</p>
         </div>
         <ol id="log" class="log"></ol>
       </section>
-    </main>
-  </div>
+    </div>
+  </main>
 
   <script>
     const log = document.querySelector("#log");
     const count = document.querySelector("#receipt-count");
     let sequence = 0;
 
-    document.querySelector("#send-json").addEventListener("click", () => {
-      runFetch("editable JSON", "/api/orders/draft", {
+    const sendOrder = document.querySelector("#send-json");
+    const receivedStatus = document.querySelector("#received-status");
+    const exampleOrder = { status: "original", amount: 42 };
+    document.querySelector("#original-status").textContent = exampleOrder.status;
+    sendOrder.addEventListener("click", async () => {
+      sendOrder.disabled = true;
+      receivedStatus.textContent = "Waiting for receipt…";
+      const record = await runFetch("editable JSON", "/api/orders/draft", {
         method: "POST",
         headers: {
           "content-type": "application/json",
           "x-stoplight": "original"
         },
-        body: JSON.stringify({ status: "original", amount: 42 })
+        body: JSON.stringify(exampleOrder)
       });
+      if (record) {
+        try {
+          const order = JSON.parse(record.body);
+          const status = order?.status;
+          receivedStatus.textContent = typeof status === "string" && status.length > 0
+            ? status
+            : JSON.stringify(status) ?? "No status field";
+        } catch {
+          receivedStatus.textContent = "See raw body in Event log";
+        }
+      } else {
+        receivedStatus.textContent = "Receipt unavailable";
+      }
+      sendOrder.disabled = false;
     });
 
     document.querySelector("#send-queue").addEventListener("click", () => {
@@ -500,7 +569,6 @@ function pageHtml() {
       append("info", "server log reset");
     });
 
-    refreshCount();
     append("info", "demo page ready");
 
     async function runFetch(label, url, options) {
@@ -511,8 +579,10 @@ function pageHtml() {
         const payload = await response.json();
         append("ok", "#" + id + " server received:\\n" + JSON.stringify(payload.record, null, 2));
         count.textContent = String(Math.max(Number(count.textContent), payload.receivedCount));
+        return payload.record;
       } catch (error) {
         append("error", "#" + id + " failed: " + (error && error.message ? error.message : String(error)));
+        return null;
       }
     }
 

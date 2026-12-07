@@ -1,0 +1,71 @@
+{
+  "verified_at_utc": "2026-12-01T20:07:28+00:00",
+  "store_item_id": "hmiegichaapkmpplleopipdbpdfafhpk",
+  "anonymous": true,
+  "request_url": "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.0.0&acceptformat=crx3&x=id%3Dhmiegichaapkmpplleopipdbpdfafhpk%26uc",
+  "http_status_chain": [
+    302,
+    200
+  ],
+  "delivery_host": "clients2.googleusercontent.com",
+  "server_date": "Tue, 01 Dec 2026 20:06:15 GMT",
+  "content_type": "application/x-chrome-extension",
+  "crx": {
+    "format": 3,
+    "total_bytes": 273456,
+    "sha256": "d3e25552795ee3924df4b943bc7b64d9302899cf0695695b88ec805371e60d1e",
+    "signed_item_id": "hmiegichaapkmpplleopipdbpdfafhpk",
+    "extension_version": "0.1.0.5",
+    "version_name": "0.1.0-alpha.5",
+    "verified_signatures": [
+      {
+        "role": "additional signer",
+        "algorithm": "RSA PKCS#1 SHA-256",
+        "spki_sha256": "b5e4096227b83f82101fc2aa49f2a251accde3d98471464dd17d1819b43786b0",
+        "verified": true
+      },
+      {
+        "role": "item",
+        "algorithm": "RSA PKCS#1 SHA-256",
+        "spki_sha256": "7c84682700facffbb4ef8f31f35057fab32c2641354d91bc00a88b6733cb6cf0",
+        "verified": true
+      },
+      {
+        "role": "Chrome Web Store publisher",
+        "algorithm": "ECDSA SHA-256",
+        "spki_sha256": "61f7f2a6bfcf74cd0bc1fe2497cc9b04254c658f79f2145392867ea8366367cf",
+        "verified": true
+      }
+    ]
+  },
+  "publisher_key_source": {
+    "url": "https://chromium.googlesource.com/chromium/src/+/main/components/crx_file/crx_verifier.cc",
+    "source_sha256": "80e7577066bcd822e2486f586a20bb83bfa025a390c81c5ca0c69a70673813d0",
+    "symbol": "kPublisherKeyHash"
+  },
+  "candidate": {
+    "filename": "stoplight-v0.1.0-alpha.5.zip",
+    "sha256": "860b6b2187f8f10ee1880500997d7f9b64379f34a2943b17c64048bc090bf821",
+    "source_commit": "fed0cd7de1760cc8f9b14855004e1a3bf6bd9fc5",
+    "files": 17
+  },
+  "comparison": {
+    "public_files": 18,
+    "exact_byte_matches": 16,
+    "missing_files": [],
+    "changed_files": [
+      "manifest.json"
+    ],
+    "added_files": {
+      "_metadata/verified_contents.json": "63241b6cf69c33f04f60f368fe136ba600ad737ec1b1db14ddd0092a4c93a2c6"
+    },
+    "manifest": {
+      "candidate_sha256": "a28ceea2046ea460aef18e0e0f117064f84fd62367d8530e4a7a42c1fd5efa8b",
+      "public_sha256": "e5ecf0f7e20597337438ef980ea9ba0cd368fd5dbf8db6023dba6f1d21b9554f",
+      "added": {
+        "update_url": "https://clients2.google.com/service/update2/crx"
+      },
+      "all_other_fields_equal": true
+    }
+  }
+}

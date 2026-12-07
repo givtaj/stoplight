@@ -30,6 +30,7 @@ export type StoplightHarness = {
 
 export class TestServer {
   private readonly requests: CapturedRequest[] = [];
+  private savedExampleNote: { id: string; title: string } | null = null;
   private readonly png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaPj/HwAEggJ/59habAAAAABJRU5ErkJggg==",
     "base64",
@@ -163,6 +164,31 @@ export class TestServer {
       receivedAtMs: Date.now(),
     });
 
+    if (url.pathname === "/practice/notes") {
+      writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(fs.readFileSync(new URL("./fixtures/notes.html", import.meta.url)));
+      return;
+    }
+
+    if (url.pathname === "/api/notes" && req.method === "POST" && req.headers.host === "testyard.onrender.com") {
+      const { title } = JSON.parse(body.toString("utf8"));
+      this.savedExampleNote = { id: "fixture-note", title: title.trim() };
+      writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ success: true, status: 201, data: this.savedExampleNote }));
+      return;
+    }
+
+    if (url.pathname === "/api/notes" && req.method === "GET") {
+      writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      if (req.headers.host === "testyard.onrender.com") {
+        res.end(JSON.stringify(this.savedExampleNote));
+      } else {
+        const saved = this.requests.filter((entry) => entry.method === "POST" && entry.path === "/api/notes").at(-1);
+        res.end(saved?.body ?? "null");
+      }
+      return;
+    }
+
     if (url.pathname === "/asset.png") {
       writeHead(200, {
         "Content-Type": "image/png",
@@ -206,9 +232,9 @@ export class TestServer {
 
 export async function launchStoplightHarness(
   testInfo: TestInfo,
-  options: { https?: boolean; http2?: boolean; installViaCdp?: boolean } = {},
+  options: { https?: boolean; http2?: boolean; installViaCdp?: boolean; notesExample?: boolean } = {},
 ): Promise<StoplightHarness> {
-  const server = await TestServer.create(options);
+  const server = await TestServer.create({ ...options, https: options.https || options.notesExample });
   const extensionPath = resolveExtensionPath();
 
   if (!fs.existsSync(path.join(extensionPath, "manifest.json"))) {
@@ -227,7 +253,10 @@ export async function launchStoplightHarness(
   };
   let launchedContext: BrowserContext | undefined;
   try {
-    const context = await launchHarnessContext(profileDir, extensionPath, options);
+    const context = await launchHarnessContext(profileDir, extensionPath, {
+      ...options,
+      notesFixturePort: options.notesExample ? new URL(server.origin).port : undefined,
+    });
     launchedContext = context;
     let installedExtensionId: string | undefined;
     if (options.installViaCdp) {
@@ -293,7 +322,7 @@ export async function launchStoplightHarness(
 export async function launchHarnessContext(
   profileDir: string,
   extensionPath: string,
-  options: { installViaCdp?: boolean } = {},
+  options: { installViaCdp?: boolean; notesFixturePort?: string } = {},
 ): Promise<BrowserContext> {
   const browserExecutablePath = resolveBrowserExecutablePath();
   return chromium.launchPersistentContext(profileDir, {
@@ -311,6 +340,10 @@ export async function launchHarnessContext(
         `--load-extension=${extensionPath}`,
       ]),
       "--enable-unsafe-extension-debugging",
+      ...(options.notesFixturePort ? [
+        "--no-proxy-server",
+        `--host-resolver-rules=MAP testyard.onrender.com 127.0.0.1:${options.notesFixturePort}`,
+      ] : []),
     ],
   });
 }
@@ -383,18 +416,12 @@ export async function setTextAreaValue(
   selector: string,
   value: string,
 ): Promise<void> {
-  await page.evaluate(
-    ({ sel, nextValue }) => {
-      const element = document.querySelector(sel);
-      if (!(element instanceof HTMLTextAreaElement)) {
-        throw new Error(`Missing textarea for selector: ${sel}`);
-      }
-
-      element.value = nextValue;
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-    },
-    { sel: selector, nextValue: value },
-  );
+  const editor = page.locator(selector);
+  const closedDisclosure = page.locator("details:not([open])").filter({ has: editor });
+  if (await closedDisclosure.count()) {
+    await closedDisclosure.locator("summary").click();
+  }
+  await editor.fill(value);
 }
 
 export async function armCurrentTabFromSidePanel(

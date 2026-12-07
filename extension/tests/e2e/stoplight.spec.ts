@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
 
+import { PORT_NAME, type WorkerEvent } from "../../src/shared/types";
 import {
   armCurrentTabFromSidePanel,
   continueEditedFromSidePanel,
   continueUnchangedFromSidePanel,
-  dispatchClick,
   launchStoplightHarness,
   playAllFromSidePanel,
   setTextAreaValue,
@@ -25,9 +25,10 @@ test.describe("Stoplight extension smoke", () => {
       await expect(harness.sidePanel.locator("#arm-button")).toBeVisible();
       await expect(harness.sidePanel.locator("#arm-target-title")).toBeVisible();
       await expect(harness.sidePanel.locator("#request-phase")).toBeVisible();
-      await expect(harness.sidePanel.locator("#play-all-button")).toBeVisible();
-      await expect(harness.sidePanel.locator("#headers-editor")).toBeVisible();
-      await expect(harness.sidePanel.locator("#body-editor")).toBeVisible();
+      await expect(harness.sidePanel.locator("#play-all-button")).toBeDisabled();
+      await expect(harness.sidePanel.locator("#origin-settings > summary")).toBeVisible();
+      await expect(harness.sidePanel.locator("#allowlist-input")).toBeHidden();
+      await expect(harness.sidePanel.locator(".detail-panel")).toBeHidden();
       await waitForText(harness.sidePanel, "#status-pill", "idle");
 
       await waitForServiceWorker(
@@ -67,10 +68,15 @@ test.describe("Stoplight extension release flows", () => {
     try {
       const { server, sidePanel, targetPage } = harness;
 
+      const guide = sidePanel.getByText("Try an example edit", { exact: true });
+      const practiceLink = sidePanel.getByRole("link", { name: "TestYard Notes" });
+      await guide.click();
+      await expect(practiceLink).toHaveAttribute("href", "https://testyard.onrender.com/practice/notes");
       await targetPage.bringToFront();
       await armCurrentTabFromSidePanel(sidePanel, server.origin);
       await expect(sidePanel.locator("#tab-url")).toContainText(server.origin);
       await waitForText(sidePanel, "#request-phase", "waiting");
+      await expect(practiceLink).toBeVisible();
       server.reset();
 
       await targetPage.evaluate(() => {
@@ -93,6 +99,10 @@ test.describe("Stoplight extension release flows", () => {
       await expect.poll(() => server.requestsSnapshot.length).toBe(0);
       await expect.poll(() => sidePanel.locator(".queue-item").count()).toBe(1);
       await waitForText(sidePanel, "#request-phase", "held");
+      await expect(practiceLink).toBeVisible();
+      await guide.press("Enter");
+      await expect(practiceLink).toBeHidden();
+      await expect(guide).toBeFocused();
 
       const originalHeaders = await sidePanel.locator("#headers-editor").inputValue();
       const editedHeaders = originalHeaders.replace(
@@ -121,8 +131,137 @@ test.describe("Stoplight extension release flows", () => {
 
       await expect.poll(() => sidePanel.locator(".queue-item").count()).toBe(0);
       await waitForText(sidePanel, "#request-phase", "forwarded");
+      await expect(guide).toBeVisible();
+      await expect(practiceLink).toBeHidden();
       await expect(sidePanel.locator("#phase-detail")).toContainText("does not prove remote receipt");
       await waitForText(sidePanel, "#diff-summary", "No request selected.");
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("keeps a held draft when the same tab is armed again", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { server, sidePanel, targetPage } = harness;
+      const armButton = sidePanel.locator("#arm-button");
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
+      await expect(armButton).toHaveText("Arm Current Tab");
+      await armButton.click();
+      await expect(armButton).toHaveText("Armed");
+      await expect(armButton).toBeDisabled();
+
+      const original = '{"title":"original"}';
+      const edited = '{"title":"café edited"}';
+      const request = await startFixtureRequest(targetPage, {
+        url: "/api/same-tab-arm",
+        headers: { "content-type": "application/json" },
+        body: original,
+      });
+      const queue = sidePanel.locator(".queue-item");
+      const body = sidePanel.locator("#body-editor");
+      await expect(queue).toHaveCount(1);
+      await expect(body).toHaveValue(original);
+      await body.fill(edited);
+      await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
+      const heldId = (await queue.getAttribute("data-request-id")) ?? "";
+      expect(heldId).not.toBe("");
+
+      await armButton.click({ force: true });
+      await server.expectRequestCountToRemain(0);
+      await targetPage.bringToFront();
+
+      const armUpdate = await sidePanel.evaluate(async ({ portName, url }) => {
+        const tabId = (await chrome.debugger.getTargets())
+          .find((entry) => entry.type === "page" && entry.url === url)?.tabId;
+        if (tabId === undefined) throw new Error("Could not identify the armed fixture tab.");
+
+        const port = chrome.runtime.connect({ name: portName });
+        try {
+          return await new Promise<WorkerEvent>((resolve, reject) => {
+            let initialTargetTimestamp: number | undefined;
+            port.onMessage.addListener((event: WorkerEvent) => {
+              if (event.type === "error") {
+                reject(new Error(event.message));
+                return;
+              }
+              if (initialTargetTimestamp === undefined) {
+                initialTargetTimestamp = event.state.armTarget.updatedAtMs;
+                port.postMessage({ type: "armActiveTab", expectedTabId: tabId, expectedTabUrl: url });
+              } else if (event.state.armTarget.updatedAtMs !== initialTargetTimestamp) {
+                resolve(event);
+              }
+            });
+          });
+        } finally {
+          port.disconnect();
+        }
+      }, { portName: PORT_NAME, url: targetPage.url() });
+      expect(armUpdate).toMatchObject({
+        type: "state",
+        state: { debuggerStatus: "attached", queue: [{ id: heldId, body: { text: original } }] },
+      });
+      await server.expectRequestCountToRemain(0);
+      await expect(queue).toHaveCount(1);
+      await expect(queue).toHaveAttribute("data-request-id", heldId);
+      await expect(body).toHaveValue(edited);
+      await expect(armButton).toBeDisabled();
+
+      await sidePanel.locator("#continue-edited-button").click();
+      expect(await waitForFixtureRequest(targetPage, request)).toMatchObject({ ok: true, status: 200 });
+      expect(server.requestsSnapshot).toMatchObject([{
+        method: "POST", path: "/api/same-tab-arm", bodyBytes: [...Buffer.from(edited)],
+      }]);
+      await server.expectRequestCountToRemain(1);
+      await expect(queue).toHaveCount(0);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("switches to a different tab after showing the effect on held traffic", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { context, server, sidePanel, targetPage } = harness;
+      const otherTab = await context.newPage();
+      await otherTab.goto(server.url("/?tab=second"));
+      await targetPage.bringToFront();
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      server.reset();
+
+      const original = "held on the first tab";
+      const first = await startFixtureRequest(targetPage, { url: "/api/first-tab", body: original });
+      const queue = sidePanel.locator(".queue-item");
+      await expect(queue.locator("strong")).toHaveText("/api/first-tab");
+      await sidePanel.locator("#body-editor").fill("unsent draft on the first tab");
+      await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
+
+      await otherTab.bringToFront();
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(otherTab.url());
+      await expect(sidePanel.locator("#tab-url")).toHaveText(targetPage.url());
+      const armButton = sidePanel.locator("#arm-button");
+      await expect(armButton).toHaveText("Switch to this tab");
+      const exitHint = sidePanel.locator("#session-exit-hint");
+      await expect(exitHint).toBeVisible();
+      await expect(exitHint).toContainText(/originals?/i);
+      await expect(exitHint).toContainText(/drafts?/i);
+      await server.expectRequestCountToRemain(0);
+
+      await armButton.click();
+      await expect(armButton).toHaveText("Armed");
+      await expect(armButton).toBeDisabled();
+      await expect(sidePanel.locator("#tab-url")).toHaveText(otherTab.url());
+      await expect(queue).toHaveCount(0);
+      expect(await waitForFixtureRequest(targetPage, first)).toMatchObject({ ok: true, status: 200 });
+      expect(server.requestsSnapshot).toMatchObject([{ path: "/api/first-tab", body: original }]);
+
+      const second = await startFixtureRequest(otherTab, { url: "/api/second-tab", body: "held on the second tab" });
+      await expect(queue.locator("strong")).toHaveText("/api/second-tab");
+      await server.expectRequestCountToRemain(1);
+      await continueUnchangedFromSidePanel(sidePanel);
+      expect(await waitForFixtureRequest(otherTab, second)).toMatchObject({ ok: true, status: 200 });
+      await server.expectRequestCountToRemain(2);
     } finally {
       await harness.close();
     }
@@ -137,7 +276,7 @@ test.describe("Stoplight extension release flows", () => {
     try {
       await armCurrentTabFromSidePanel(sidePanel, server.origin);
       await setTextAreaValue(sidePanel, "#allowlist-input", `${server.origin}\n${api.origin}`);
-      await dispatchClick(sidePanel, "#save-allowlist-button");
+      await sidePanel.locator("#save-allowlist-button").click();
       await waitForText(sidePanel, "#allowlist-count", "2 origins");
       const original = '{"title":"original"}';
       const edited = '{"title":"edited"}';
@@ -174,6 +313,52 @@ test.describe("Stoplight extension release flows", () => {
     } finally {
       await harness.close();
       await api.close();
+    }
+  });
+
+  test("edits headers on the selected request from the narrow panel", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    const { server, targetPage, sidePanel } = harness;
+    try {
+      const viewport = { width: 360, height: 709 };
+      await sidePanel.setViewportSize(viewport);
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      const first = await startFixtureRequest(targetPage, { url: "/api/first", body: "first body" });
+      const queue = sidePanel.locator(".queue-item");
+      await expect(queue).toHaveCount(1);
+      await expect(sidePanel.getByRole("button", { name: "Continue Edited", exact: true })).toBeInViewport({ ratio: 1 });
+      const second = await startFixtureRequest(targetPage, { url: "/api/second", body: "second body" });
+      await expect(queue).toHaveCount(2);
+
+      await queue.nth(1).press("Enter");
+      await expect(sidePanel.locator("#detail-title")).toHaveText("/api/second");
+      const body = sidePanel.getByLabel("Body payload");
+      const headers = sidePanel.getByLabel("Raw headers");
+      await expect(body).toBeVisible();
+      await expect(body).toHaveValue("second body");
+      await expect(sidePanel.locator("#headers-editor")).toBeHidden();
+      await sidePanel.locator("#header-settings > summary").press("Enter");
+      await expect(headers).toBeVisible();
+      expect(await sidePanel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      await headers.fill((await headers.inputValue()) + "\nx-stoplight-panel: edited");
+      await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
+
+      await queue.first().press("Enter");
+      await expect(body).toHaveValue("first body");
+      await queue.nth(1).press("Enter");
+      await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
+      await sidePanel.getByRole("button", { name: "Continue Edited", exact: true }).click();
+      expect(await waitForFixtureRequest(targetPage, second)).toMatchObject({ ok: true, status: 200 });
+      expect(server.requestsSnapshot).toMatchObject([
+        { path: "/api/second", headers: { "x-stoplight-panel": "edited" }, body: "second body" },
+      ]);
+
+      await sidePanel.getByRole("button", { name: "Continue Unchanged", exact: true }).click();
+      expect(await waitForFixtureRequest(targetPage, first)).toMatchObject({ ok: true, status: 200 });
+      expect(server.requestsSnapshot[1].headers).not.toHaveProperty("x-stoplight-panel");
+      await expect(sidePanel.locator(".detail-panel")).toBeHidden();
+    } finally {
+      await harness.close();
     }
   });
 
@@ -413,7 +598,8 @@ test.describe("Stoplight extension release flows", () => {
 
       await expect(sidePanel.locator("#body-hint")).toContainText("Multipart payloads are inspect-only in v1.");
       await expect(sidePanel.locator("#body-editor")).toBeDisabled();
-      await expect(sidePanel.locator("#headers-editor")).toBeDisabled();
+      // Headers stay editable when only the body is inspect-only.
+      await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
       await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 
@@ -474,7 +660,8 @@ test.describe("Stoplight extension release flows", () => {
         await waitForText(sidePanel, "#request-phase", "held");
         await expect(sidePanel.locator("#body-hint")).toContainText("Binary payloads are inspect-only in v1.");
         await expect(sidePanel.locator("#body-editor")).toBeDisabled();
-        await expect(sidePanel.locator("#headers-editor")).toBeDisabled();
+        // Headers stay editable when only the body is inspect-only.
+        await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
         await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
         await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 

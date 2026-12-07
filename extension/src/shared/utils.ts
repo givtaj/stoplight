@@ -1,4 +1,4 @@
-import type { HeaderDraft } from "./types";
+import type { HeaderDraft, SessionState } from "./types";
 
 export function parseHeaderText(raw: string): HeaderDraft[] {
   if (raw.replace(/\r\n/gu, "\n").includes("\r")) {
@@ -59,6 +59,72 @@ export function normalizeOrigins(input: string[] | string): string[] {
   }
 
   return Array.from(uniqueOrigins);
+}
+
+/** The origin of an http:// or https:// URL, or null for anything else. */
+export function httpOrigin(value: string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Splits typed allowlist text into origins and the entries that are not valid origins. */
+export function parseOriginList(input: string): { origins: string[]; invalid: string[] } {
+  const origins = new Set<string>();
+  const invalid: string[] = [];
+  for (const part of input.split(/\r?\n|,/u).map((value) => value.trim()).filter(Boolean)) {
+    const origin = httpOrigin(part);
+    if (origin) {
+      origins.add(origin);
+    } else {
+      invalid.push(part);
+    }
+  }
+
+  return { origins: Array.from(origins), invalid };
+}
+
+/**
+ * The site whose saved allowlist is on screen. The URL captured at arm time goes
+ * stale when the armed tab navigates and after a detach, so the tab the panel
+ * shows wins whenever it is the tab the list applies to.
+ */
+export function allowlistSiteOrigin(state: SessionState): string | null {
+  const inSession = state.tabId !== null
+    && state.debuggerStatus !== "idle" && state.debuggerStatus !== "detached";
+  const shown = state.armTarget;
+  if (inSession && shown.tabId !== state.tabId) {
+    return httpOrigin(state.tabUrl);
+  }
+  if (shown.status === "ready" && httpOrigin(shown.origin)) {
+    return shown.origin;
+  }
+  return inSession ? httpOrigin(state.tabUrl) : null;
+}
+
+/** A textarea reports every line break as LF, whatever the original text used. */
+export function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/gu, "\n");
+}
+
+/** Gives an edited draft back the CRLF line breaks of an original that used only CRLF. */
+export function restoreOriginalNewlines(draft: string, original: string): string {
+  const usesOnlyCrlf = original.includes("\r\n") && !/\r(?!\n)|(?<!\r)\n/u.test(original);
+  return usesOnlyCrlf ? normalizeNewlines(draft).replace(/\n/gu, "\r\n") : draft;
+}
+
+/** Header lists are equal when names (ignoring case), values and order all match. */
+export function sameHeaders(left: HeaderDraft[], right: HeaderDraft[]): boolean {
+  return left.length === right.length && left.every((header, index) =>
+    header.name.trim().toLowerCase() === right[index].name.trim().toLowerCase()
+    && header.value.trim() === right[index].value.trim());
 }
 
 export function requestPathLabel(url: string): string {

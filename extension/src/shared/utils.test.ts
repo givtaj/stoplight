@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { normalizeOrigins, parseHeaderText } from "./utils";
+import { EMPTY_SESSION_STATE, type SessionState } from "./types";
+import {
+  allowlistSiteOrigin,
+  httpOrigin,
+  normalizeNewlines,
+  normalizeOrigins,
+  parseHeaderText,
+  parseOriginList,
+  restoreOriginalNewlines,
+  sameHeaders,
+} from "./utils";
 
 describe("shared utils", () => {
   it("parses raw header text into editable pairs", () => {
@@ -21,5 +31,62 @@ describe("shared utils", () => {
         "https://example.com/dashboard",
       ]),
     ).toEqual(["https://example.com", "https://api.example.com"]);
+  });
+
+  it("names typed allowlist entries that are not origins instead of dropping them", () => {
+    expect(
+      parseOriginList("https://example.com/path\napi.example.com\n\nlocalhost:3000, http://localhost:3000\nchrome://settings\nhttps://example.com"),
+    ).toEqual({
+      origins: ["https://example.com", "http://localhost:3000"],
+      invalid: ["api.example.com", "localhost:3000", "chrome://settings"],
+    });
+    expect(parseOriginList("  \n")).toEqual({ origins: [], invalid: [] });
+  });
+
+  it("accepts only http and https origins", () => {
+    expect(httpOrigin("https://example.com:8443/a?b#c")).toBe("https://example.com:8443");
+    expect(httpOrigin("http://127.0.0.1:3000")).toBe("http://127.0.0.1:3000");
+    for (const value of ["", null, undefined, "example.com", "null", "about:blank", "chrome-extension://abcdefghijklmnop/panel.html"]) {
+      expect(httpOrigin(value)).toBeNull();
+    }
+  });
+
+  it("compares bodies the way the body editor reports them", () => {
+    expect(normalizeNewlines("a\r\nb\rc\nd")).toBe("a\nb\nc\nd");
+    expect(restoreOriginalNewlines("a\nb\nX", "a\r\nb\r\n")).toBe("a\r\nb\r\nX");
+    expect(restoreOriginalNewlines("a\r\nb", "a\r\nb\r\n")).toBe("a\r\nb");
+    for (const original of ["a\nb", "a\r\nb\nc", "a\rb\r\nc", "no line breaks"]) {
+      expect(restoreOriginalNewlines("x\ny", original)).toBe("x\ny");
+    }
+  });
+
+  it("treats header drafts as unchanged only when names, values and order match", () => {
+    const original = [{ name: "content-type", value: "text/plain" }, { name: "x-token", value: "a" }];
+    expect(sameHeaders(parseHeaderText("Content-Type:  text/plain\n\nX-TOKEN: a\n"), original)).toBe(true);
+    expect(sameHeaders(parseHeaderText("content-type: text/plain\nx-token: A"), original)).toBe(false);
+    expect(sameHeaders(parseHeaderText("x-token: a\ncontent-type: text/plain"), original)).toBe(false);
+    expect(sameHeaders(parseHeaderText("content-type: text/plain"), original)).toBe(false);
+  });
+
+  it("names the site an allowlist belongs to from the tab on screen", () => {
+    const target = (tabId: number, url: string): SessionState["armTarget"] => ({
+      tabId, tabUrl: url, tabTitle: null, origin: new URL(url).origin, status: "ready", reason: null, source: "activeTab", updatedAtMs: 1,
+    });
+    const armedOnA: SessionState = {
+      ...EMPTY_SESSION_STATE, tabId: 1, tabUrl: "https://a.example/start", debuggerStatus: "attached",
+    };
+
+    expect(allowlistSiteOrigin(EMPTY_SESSION_STATE)).toBeNull();
+    expect(allowlistSiteOrigin({ ...EMPTY_SESSION_STATE, armTarget: target(2, "https://b.example/") })).toBe("https://b.example");
+    // The armed tab has navigated: the list on screen now belongs to the site it shows.
+    expect(allowlistSiteOrigin({ ...armedOnA, armTarget: target(1, "https://b.example/next") })).toBe("https://b.example");
+    // Another tab is on screen while the session runs: the list is still the session's.
+    expect(allowlistSiteOrigin({ ...armedOnA, armTarget: target(2, "https://b.example/") })).toBe("https://a.example");
+    // After a detach the old session URL must not be used for the site on screen.
+    expect(allowlistSiteOrigin({ ...armedOnA, debuggerStatus: "detached", armTarget: target(2, "https://b.example/") })).toBe("https://b.example");
+    expect(allowlistSiteOrigin({
+      ...armedOnA, debuggerStatus: "detached",
+      armTarget: { ...target(2, "https://b.example/"), tabUrl: "chrome://settings/", origin: "null", status: "unsupported" },
+    })).toBeNull();
   });
 });

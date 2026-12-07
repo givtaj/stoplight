@@ -1,0 +1,35 @@
+# Which requests can I edit?
+
+Stoplight holds outgoing Fetch and XMLHttpRequest (XHR) calls from one armed Chrome tab when the destination matches an origin in its allowlist. It shows the request’s method and URL and lets you edit its headers. You can also edit the body when it is text that Chrome supplies in full. To see the receiving side, try the [local order demo](../demo/README.md).
+
+| What the page sends | What you can do in Stoplight | Example |
+| --- | --- | --- |
+| JSON, plain text, XML, GraphQL, NDJSON, YAML or a URL-encoded form | Edit **Body payload** or **Raw headers**, then **Continue Edited**. | In the local demo, change an order’s JSON status or a Unicode text value. |
+| A bodyless request, such as most `GET` and `DELETE` calls | Edit **Raw headers**, then **Continue Edited**. A header edit adds no body. | **Send bodyless GET** in the local demo. |
+| A multipart upload or a payload declared as binary | Inspect the available details. The body continues unchanged, and you can edit **Raw headers**. Chrome can omit the file preview. | **Send multipart form** or **Send binary payload** in the local demo. |
+| Text that is not valid UTF-8, such as a Latin-1 form | Stoplight labels it binary. The body continues unchanged, and you can edit **Raw headers**. | A form posted from a page that uses a legacy character set. [Byte-level tests](../extension/tests/e2e/request-fidelity.spec.ts) |
+| A truncated or unavailable body | Inspect the available preview. The body continues unchanged, and you can edit **Raw headers**. | A text upload over the 1 MiB preview limit. [Capture tests](../extension/tests/e2e/alpha-capture.spec.ts) |
+| A CORS preflight labeled in the queue | Choose **Continue Unchanged** for the browser’s permission check. If the server allows the indicated method, look for the actual request next. | The browser can send `OPTIONS` before a cross-origin JSON `POST`. [Verified example](release/alpha.2-verification.md#public-download-and-installation) |
+| Images, scripts or stylesheets loaded as page resources | Chrome loads them outside the queue. | **Load image, script and stylesheet** in the local demo. |
+
+Stoplight uses the declared content type to classify a payload. If the content type is missing, it uses the captured text to recognize JSON, XML and form data.
+
+## Why is my request missing?
+
+Check **Arm target** and confirm the intended tab is armed. Trigger a fresh action on the page. Stoplight intercepts requests at send time, so earlier traffic and server responses are outside its scope.
+
+Two kinds of traffic are not intercepted in this alpha, even when the destination is in the allowlist: requests on a page controlled by a service worker, and requests made inside a cross-site iframe. They are sent without appearing in the queue. Requests from same-origin iframes and dedicated workers are held as usual.
+
+On first use the allowlist starts with the page origin. Later sessions restore the origins saved for that site. If your page at `https://app.example.com` sends its API call to `https://api.example.com/orders`, add `https://api.example.com` on its own line under **Origin allowlist**. Choose **Save Allowlist**, then repeat the action. Matching uses the exact scheme, hostname and port. Each subdomain needs its own entry, and `localhost` and `127.0.0.1` count as different hosts. The panel names the site each list is saved for. If a line is not a full origin, Stoplight names it and saves nothing until you correct it.
+
+## What happens to held requests?
+
+**Continue Edited** sends the selected draft to the request’s original URL. Only what you changed is replaced: headers and body bytes you left alone go out exactly as Chrome holds them. **Continue Unchanged** sends the selected original. **Play All Originals** sends every queued original in order and discards their drafts.
+
+If the page cancels a held request, for example by reloading or leaving the page, Stoplight removes it from the queue. That request was never sent.
+
+A header edit applies to the request you continue. If the server answers with a 307 or 308 redirect, Chrome sends the redirected request with the page’s original headers and your edited body. When the redirect target is in the allowlist, that request is held again, so you can repeat the header edit there.
+
+Closing the panel clears its drafts and leaves interception active. Reopen it to handle the queue. **Detach** ends the session and can release held originals. To check a delivery, look for the result on the page or a receipt at the server. **Forwarded** in Stoplight means Chrome accepted the continue command. [How Stoplight handles request data](privacy/data-handling.md)
+
+In the alpha.5 TestYard Notes walkthrough, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. The queue displays the title returned by the notes API, even while the list refresh is held. Choose **Continue Unchanged** for that GET to let the page update.

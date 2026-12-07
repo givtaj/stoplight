@@ -41,7 +41,7 @@ pub fn decode_body(input: DecodeBodyInput) -> EditableBody {
         EditableBodyKind::Multipart => Some("Multipart payloads are inspect-only in v1.".into()),
         EditableBodyKind::Binary => Some("Binary payloads are inspect-only in v1.".into()),
         _ if capture_status == BodyCaptureStatus::Unavailable => {
-            Some("Body capture is unavailable. This request can only continue unchanged.".into())
+            Some("Body capture is unavailable, so the body is inspect-only.".into())
         }
         _ => None,
     };
@@ -73,7 +73,11 @@ fn classify_kind(content_type: &str, text: &str) -> EditableBodyKind {
         if content_type.starts_with("multipart/") {
             return EditableBodyKind::Multipart;
         }
-        if content_type == "application/json" || content_type.ends_with("+json") {
+        if content_type == "application/json"
+            || content_type.ends_with("+json")
+            || content_type == "application/x-amz-json-1.0"
+            || content_type == "application/x-amz-json-1.1"
+        {
             return EditableBodyKind::Json;
         }
         if content_type == "application/x-www-form-urlencoded" {
@@ -85,7 +89,15 @@ fn classify_kind(content_type: &str, text: &str) -> EditableBodyKind {
         {
             return EditableBodyKind::Xml;
         }
-        if content_type.starts_with("text/") || content_type == "application/javascript" {
+        if content_type.starts_with("text/")
+            || matches!(
+                content_type,
+                "application/javascript"
+                    | "application/graphql"
+                    | "application/x-ndjson"
+                    | "application/yaml"
+            )
+        {
             return EditableBodyKind::Text;
         }
         return EditableBodyKind::Binary;
@@ -277,6 +289,46 @@ mod tests {
 
             assert_eq!(body.kind, kind, "{content_type}");
             assert!(body.editable, "{content_type}");
+        }
+    }
+
+    #[test]
+    fn treats_common_textual_api_media_types_as_editable_text() {
+        for (content_type, text, kind) in [
+            (
+                "application/graphql",
+                "query { viewer { id } }",
+                EditableBodyKind::Text,
+            ),
+            (
+                "application/x-ndjson",
+                "{\"a\":1}\n{\"a\":2}\n",
+                EditableBodyKind::Text,
+            ),
+            (
+                "Application/YAML; charset=utf-8",
+                "name: stoplight\n",
+                EditableBodyKind::Text,
+            ),
+            (
+                "application/x-amz-json-1.0",
+                "{\"TableName\":\"notes\"}",
+                EditableBodyKind::Json,
+            ),
+            (
+                "application/x-amz-json-1.1",
+                "{\"TableName\":\"notes\"}",
+                EditableBodyKind::Json,
+            ),
+        ] {
+            let body = decode_body(DecodeBodyInput {
+                content_type: Some(content_type.into()),
+                post_data: Some(text.into()),
+            });
+
+            assert_eq!(body.kind, kind, "{content_type}");
+            assert!(body.editable, "{content_type}");
+            assert_eq!(body.reason, None, "{content_type}");
         }
     }
 

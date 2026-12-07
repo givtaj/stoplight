@@ -1,10 +1,11 @@
-import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page, type TestInfo, type Worker } from "@playwright/test";
 
 import {
   armCurrentTabFromSidePanel,
   continueUnchangedFromSidePanel,
   launchHarnessContext,
   launchStoplightHarness,
+  setTextAreaValue,
   startFixtureRequest,
   waitForFixtureRequest,
   waitForText,
@@ -35,7 +36,7 @@ async function record(testInfo: TestInfo, name: string, evidence: unknown): Prom
 }
 
 async function saveAllowlist(panel: Page, origin: string): Promise<void> {
-  await panel.locator("#allowlist-input").fill(origin);
+  await setTextAreaValue(panel, "#allowlist-input", origin);
   await panel.locator("#save-allowlist-button").click();
   await expect.poll(async () => (await readStorage(panel)).local[PREFERENCES_KEY]).toEqual({
     allowlistsByOrigin: { [origin]: [origin] },
@@ -79,6 +80,27 @@ async function assertRearmWorks(panel: Page, target: Page, origin: string): Prom
 }
 
 test.describe("Developer alpha lifecycle and retention", () => {
+  test("closing the armed panel leaves requests held until the panel is reopened", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    const { context, extensionId, sidePanel, targetPage, server } = harness;
+    try {
+      await arm(sidePanel, targetPage, server.origin);
+      await expect(sidePanel.locator("#panel-close-hint")).toBeVisible();
+      await expect(sidePanel.locator("#panel-close-hint")).toContainText("keeps interception active");
+      await sidePanel.close();
+      const request = await startFixtureRequest(targetPage, { url: "/api/closed-panel", body: "held original" });
+      const reopened = await openPanel(context, extensionId);
+      await expect(reopened.locator("#status-pill")).toHaveText("attached");
+      await expect(reopened.locator("#body-editor")).toHaveValue("held original");
+      await server.expectRequestCountToRemain(0);
+      await continueUnchangedFromSidePanel(reopened);
+      expect(await waitForFixtureRequest(targetPage, request)).toMatchObject({ ok: true, status: 200 });
+      await server.expectRequestCountToRemain(1);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("B8/B9 detach settles held traffic, clears captured payloads and permits rearm", async ({}, testInfo) => {
     const harness = await launchStoplightHarness(testInfo);
     const { context, sidePanel, targetPage, server } = harness;
@@ -90,7 +112,7 @@ test.describe("Developer alpha lifecycle and retention", () => {
       const before = await readStorage(sidePanel);
       expect(JSON.stringify(before)).not.toContain(SYNTHETIC_BODY);
       const permissions = await sidePanel.evaluate(() => chrome.permissions.getAll());
-      expect(permissions.permissions?.sort()).toEqual(["activeTab", "debugger", "sidePanel", "storage", "tabs"]);
+      expect(permissions.permissions?.sort()).toEqual(["debugger", "sidePanel", "storage"]);
       expect(permissions.origins ?? []).toEqual([]);
 
       await arm(sidePanel, targetPage, server.origin);
@@ -106,6 +128,8 @@ test.describe("Developer alpha lifecycle and retention", () => {
 
       await sidePanel.locator("#detach-button").click();
       await waitForText(sidePanel, "#status-pill", "detached");
+      await expect(sidePanel.locator("#phase-detail")).toContainText("Interception stopped.");
+      await expect(sidePanel.locator("#detach-button")).toBeDisabled();
       const outcome = await waitForFixtureRequest(targetPage, key);
       expect(outcome).toMatchObject({ ok: true, status: 200 });
       const receipt = await server.waitForRequest((request) => request.path === "/api/explicit-detach");
@@ -160,6 +184,7 @@ test.describe("Developer alpha lifecycle and retention", () => {
       await expect.poll(async () => (await cdp.send("Target.getTargets")).targetInfos
         .some((target) => target.targetId === closedTargetId)).toBe(false);
       await waitForText(sidePanel, "#status-pill", "detached");
+      await expect(sidePanel.locator("#phase-detail")).toContainText("The armed tab closed.");
       await expect(sidePanel.locator(".queue-item")).toHaveCount(0);
       const afterClose = await readStorage(sidePanel);
       expect(JSON.stringify(afterClose)).not.toContain(SYNTHETIC_BODY);
@@ -271,16 +296,15 @@ test.describe("Developer alpha lifecycle and retention", () => {
       await sidePanel.locator("#detach-button").click();
       expect(await waitForFixtureRequest(targetPage, held)).toMatchObject({ ok: true, status: 200 });
       await waitForText(sidePanel, "#status-pill", "detached");
-      const previousWorker = context.serviceWorkers().find((worker) =>
-        worker.url().startsWith(`chrome-extension://${extensionId}/`),
-      );
-      expect(previousWorker).toBeDefined();
+      const belongsToExtension = (worker: Worker) => worker.url().startsWith(`chrome-extension://${extensionId}/`);
+      const previousWorker = context.serviceWorkers().find(belongsToExtension)
+        ?? await context.waitForEvent("serviceworker", { predicate: belongsToExtension, timeout: 5000 });
       let previousWorkerClosed = false;
-      previousWorker!.once("close", () => { previousWorkerClosed = true; });
+      previousWorker.once("close", () => { previousWorkerClosed = true; });
       await sidePanel.evaluate(() => setTimeout(() => chrome.runtime.reload(), 0));
       await expect.poll(() => previousWorkerClosed).toBe(true);
       await expect.poll(() => context.serviceWorkers().some((worker) =>
-        worker !== previousWorker && worker.url().startsWith(`chrome-extension://${extensionId}/`),
+        worker !== previousWorker && belongsToExtension(worker),
       )).toBe(true);
       const panel = await openPanel(context, extensionId);
       await expect(panel.locator("#status-pill")).toHaveText(/^(idle|detached)$/);

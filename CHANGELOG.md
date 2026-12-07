@@ -4,6 +4,29 @@ All notable changes to this project should be recorded in this file.
 
 The format is based on Keep a Changelog, adapted for the current pre-release phase.
 
+## [0.1.0-alpha.6] - 2026-12-07
+
+GitHub prerelease. The Chrome Web Store still serves alpha.5 until this version passes Store review. [Release notes](docs/release/release-status.md#v010-alpha6)
+
+- **Continue Edited** replaces only what you changed. Headers and body bytes you left alone go out exactly as Chrome holds them, so a header edit no longer rewrites a CRLF, binary or multipart body, and no longer adds `Content-Length: 0` to a `GET`.
+- Requests without a body are editable. Headers stay editable when the body is inspect-only. A body that is not valid UTF-8 is labelled binary and continues unchanged.
+- A request the page cancels, for example by reloading, leaves the queue. **Play All Originals** carries on past one and reports it in plain words.
+- A double click on a Continue button no longer sends the next request. An error stays on screen until your next action. An idle panel reconnects quietly after Chrome stops the background worker and keeps a click made in the meantime.
+- The allowlist is saved for the site the panel names, including after the armed tab moves to another site and after **Detach**. Lines that are not valid origins are named, and nothing is saved until they are corrected.
+- GraphQL, NDJSON, YAML and AWS JSON bodies are editable text.
+- The [request support guide](docs/request-support.md) now lists two limits: requests on pages controlled by a service worker or inside cross-site iframes are not intercepted, and header edits do not survive a 307 or 308 redirect.
+- Stoplight now requests three permissions: `debugger`, `sidePanel` and `storage`. Pages opened from a text-fragment link, or with a user name and password in the address, can be armed, and Stoplight no longer runs a script in the page to check its address.
+- If a preview fails while Chrome holds a request, Stoplight keeps the request in the queue. Editing stays disabled, and **Continue Unchanged** sends the original.
+
+## [0.1.0-alpha.5] - 2026-12-01
+
+Published on the Chrome Web Store on 1 December. [Release verification](docs/release/release-status.md#chrome-web-store-alpha5)
+
+- Arming the same tab again preserves its held requests and drafts. The panel shows **Armed** on that tab and **Switch to this tab** for a different target.
+- The panel explains how switching, detaching or closing it affects held originals and drafts. When interception ends, it displays the reason. **Detach** stays beside the debugger status as the editor opens and closes.
+- The Notes walkthrough guides the edited POST and the subsequent refresh GET. You can opt in to see the title returned by TestYard while the refresh is held. [Try it with a note](README.md#try-it-with-a-note)
+- The [local order demo](demo/README.md) shows the original status beside the status received by the server. The [request support guide](docs/request-support.md) covers editable payloads, inspect-only traffic and an empty queue.
+
 ## [0.1.0-alpha.4] - 2026-11-28
 
 ### First Chrome Web Store release
