@@ -1,0 +1,49 @@
+{
+  "created_utc": "2026-12-07T22:06:07.094685+00:00",
+  "source_commit": "95c90b5875f1cf39fac01cf2b083910c3235180e",
+  "source_tree": "bde4e44b6305aefce28949d097b2a11ec51df768",
+  "parent_commits": [
+    "7a727add952b483b97969353c06d315e5ad1bfe7",
+    "ad101c4aba191d286792de68281fbece2d7f568d"
+  ],
+  "source_note": "Merge of PR 5 (codex/alpha6-master-integration at ad101c4) into master 7a727ad. extension/ and crates/ identical to ad101c4.",
+  "lockfiles": {
+    "Cargo.lock": "6caad033f9f059200deec8bb2ffbab1c41616b2eefbea8cd806a6c82dab6fe05",
+    "extension/package-lock.json": "b23fab0628b0c696152f80feeebc10b542f6fd3a0e09ff12a1f11189fdc34ee2"
+  },
+  "dist_files": {
+    "assets/background.js": "b142e1cb5efba253e2f43180ce5c2ef245406f21289ed16bfed6ff1ec9692c03",
+    "assets/background.js.map": "272c9c3b39c15df890b0816d814a60b2afb1141325ea3352f38bc3e0aca672db",
+    "assets/example-6SiqR9MI.js": "7d3f9437000043621c02981f26d14f315b4125f0bfa1b666a471e2ad011857eb",
+    "assets/example-6SiqR9MI.js.map": "6d424a7c7f53606decbac59282fceae69a5a0e99abc3b1b97b77b693709bedf5",
+    "assets/sidepanel.css": "d9fcebcde55df1d26ab76b22272ee9a992d98f153bd95a9ac1b68f0561ff0721",
+    "assets/sidepanel.js": "f7e32de43ac87c407666eed312e909535a148993f9c0f228257dd32dbb544c0e",
+    "assets/sidepanel.js.map": "a7a514754ea66df01f32e80efea7639dd89fb5599ccc617aeb39f5957979cfc2",
+    "assets/stoplight-128.png": "d5c6f8f8c1ec3bc088d12d2147a3c02eaa57572e3b6307edd537855a437574c2",
+    "assets/stoplight-16.png": "b505472b40888eadd612ab1e230cedf6c2f3a04203825642fcbc1a4cc896f9d8",
+    "assets/stoplight-32.png": "abc516fceffad0132d736e48bda21c4d466934dfc7a508e3d23be191dbb4e382",
+    "assets/stoplight-48.png": "e651ef49b4348a1032a5274d38109045f2ed7373343eefd02f58017454309cee",
+    "assets/stoplight_wasm_bg-Bqg_ib16.wasm": "027d621830b587be34ca393d62728fec49f90f5fb1f0c48373f4b5b914ca85ea",
+    "manifest.json": "bf19e52eb12e213560a05576399cb8030ca4b0d357740eedf50638b5f208824c",
+    "sidepanel.html": "740e063db2a7f79b5fbbb89434e521d2d9014b660ad29816116d17445f81d245"
+  },
+  "build_environment": {
+    "node": "v22.20.0",
+    "npm": "10.9.3",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "wasm_pack": "wasm-pack 0.15.0",
+    "os": "macOS 27.2.1 arm64",
+    "rust_remapping": "Checkout to /src, Rust registry to /cargo, Rust toolchains to /rust, remaining home-prefixed paths to /builder."
+  },
+  "reproducibility": "Rehearsal build of ad101c4 in a separate fresh clone produced identical dist_files hashes.",
+  "checks": [
+    "fresh clone detached at source_commit, no tracked changes",
+    "cargo fmt --all --check",
+    "cargo test --workspace --locked: 27 passed",
+    "npm ci --no-audit --no-fund",
+    "npm run typecheck",
+    "npm test: 106 passed",
+    "npm run build with path remapping (wasm-opt from wasm-pack cache)",
+    "dist screened for /Users/ machine paths: none"
+  ]
+}
