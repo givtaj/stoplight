@@ -33,8 +33,15 @@ const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
 // After a page load, an old page with a slow unload handler can let go of its
 // requests a little later. Held requests are re-checked for this long.
 const CANCELLED_REQUEST_RECHECK_MS = 2_000;
+const MAX_TRACKED_FETCH_CALLS = 500;
 
 type DebuggerTarget = { tabId: number; sessionId?: string };
+
+/** The session summary kept in session storage. It never holds captured requests. */
+type StoredSessionState = Omit<SessionState, "queue" | "updatedAtMs"> & {
+  holdingRequests: boolean;
+  updatedAtMs?: number;
+};
 
 interface PausedRequestEvent {
   requestId: string;
@@ -115,12 +122,15 @@ export class StoplightController {
   private readonly continuingRequests = new Map<string, number>();
   private pauseQueue: Promise<void> = Promise.resolve();
   private stateWrite: Promise<void> = Promise.resolve();
+  private persistedSnapshot: string | null = null;
   private sessionGeneration = 0;
   private detachIntent?: { tabId: number; reason: string };
   private armInFlight = false;
   private playAllInFlight = false;
   private exampleReceipt?: ExampleReceipt;
   private readonly documentLoads = new Set<string>();
+  /** Network ids of fetch() calls. Chrome's Fetch domain labels them "XHR". */
+  private readonly fetchCalls = new Set<string>();
   private recheckHeldUntilMs = 0;
   private heldRequestCheck: Promise<void> = Promise.resolve();
   private heldRequestCheckQueued = false;
@@ -153,24 +163,25 @@ export class StoplightController {
   async hydrate(): Promise<void> {
     const sessionSnapshot = await this.deps.sessionStorage.get(SESSION_STORAGE_KEY);
     const preferencesSnapshot = await this.deps.localStorage.get(PREFERENCES_STORAGE_KEY);
-    const storedState = sessionSnapshot[SESSION_STORAGE_KEY] as SessionState | undefined;
+    const stored = sessionSnapshot[SESSION_STORAGE_KEY] as StoredSessionState | undefined;
     const storedPreferences = preferencesSnapshot[
       PREFERENCES_STORAGE_KEY
     ] as StoplightPreferences | undefined;
 
     this.preferences = storedPreferences ?? { allowlistsByOrigin: {} };
-    this.state = storedState ? { ...EMPTY_SESSION_STATE, ...storedState } : EMPTY_SESSION_STATE;
+    const { holdingRequests = false, ...storedState } = stored ?? {};
+    // Captured requests are never stored, so a restarted worker starts with an
+    // empty queue whatever an older snapshot held.
+    this.state = stored ? { ...EMPTY_SESSION_STATE, ...storedState, queue: [] } : EMPTY_SESSION_STATE;
+    this.persistedSnapshot = stored ? JSON.stringify(stored) : null;
 
     if (this.state.debuggerStatus === "attached" || this.state.debuggerStatus === "arming"
-      || (this.state.debuggerStatus === "error" && this.state.queue.length > 0)) {
+      || (this.state.debuggerStatus === "error" && holdingRequests)) {
       if (typeof this.state.tabId === "number") {
         // A service-worker restart can leave the debugger transport attached.
-        // Detach it before dropping the recovered queue so held traffic settles.
+        // Detach it so any request Chrome still holds is released.
         const detached = await this.safeDetach(this.state.tabId);
         if (!detached) {
-          for (const request of this.state.queue) {
-            this.pendingRequests.set(request.id, { session: { tabId: this.state.tabId }, request });
-          }
           await this.transition({
             type: "debuggerError",
             message: "The worker restarted but Chrome could not detach the previous session. Retry Detach to release held requests.",
@@ -409,6 +420,7 @@ export class StoplightController {
     this.pendingRequests.clear();
     this.continuingRequests.clear();
     this.documentLoads.clear();
+    this.fetchCalls.clear();
     this.recheckHeldUntilMs = 0;
     await this.transition({
       type: "debuggerDetached",
@@ -716,7 +728,7 @@ export class StoplightController {
       networkId: paused.networkId ?? null,
       url: paused.request.url,
       method: paused.request.method,
-      resourceType: paused.resourceType ?? "Other",
+      resourceType: this.displayedResourceType(paused),
     };
     let request: RequestRecord;
     try {
@@ -847,8 +859,14 @@ export class StoplightController {
       return;
     }
     if (method === "Network.requestWillBeSent") {
-      if ((params as { type?: unknown }).type === "Document") {
+      const type = (params as { type?: unknown }).type;
+      if (type === "Document") {
         this.documentLoads.add(networkId);
+      } else if (type === "Fetch") {
+        this.fetchCalls.add(networkId);
+        if (this.fetchCalls.size > MAX_TRACKED_FETCH_CALLS) {
+          this.fetchCalls.delete(this.fetchCalls.values().next().value as string);
+        }
       }
       return;
     }
@@ -856,6 +874,9 @@ export class StoplightController {
     // Chrome does not always report those requests as failed, so they are
     // re-checked while the new page loads.
     const finished = method === "Network.loadingFailed" || method === "Network.loadingFinished";
+    if (finished) {
+      this.fetchCalls.delete(networkId);
+    }
     if (this.documentLoads.has(networkId) && (finished || method === "Network.responseReceived")) {
       this.recheckHeldUntilMs = this.now() + CANCELLED_REQUEST_RECHECK_MS;
       if (finished) {
@@ -923,6 +944,18 @@ export class StoplightController {
       requestIds,
       timestampMs: this.now(),
     });
+  }
+
+  /**
+   * Chrome's Fetch domain reports fetch() calls as "XHR". The Network domain
+   * reports the real type before the request is held, so use it when known.
+   */
+  private displayedResourceType(paused: PausedRequestEvent): string {
+    const resourceType = paused.resourceType ?? "Other";
+    if (resourceType === "XHR" && paused.networkId && this.fetchCalls.has(paused.networkId)) {
+      return "Fetch";
+    }
+    return resourceType;
   }
 
   private shouldPause(paused: PausedRequestEvent): boolean {
@@ -1187,15 +1220,34 @@ export class StoplightController {
     });
   }
 
+  /**
+   * Stores only what a restarted worker needs to clean up: the session status,
+   * the tab it was attached to and whether requests were held. Captured URLs,
+   * headers and bodies stay in memory, because a restart always detaches and
+   * drops the queue. A write happens only when that summary changes, so a busy
+   * queue does not copy every held request into storage on each event.
+   */
   private async persistState(): Promise<void> {
-    const snapshot = this.state;
-    // Serialize writes so a slow older queue snapshot cannot restore captured
-    // headers or bodies after a newer detach/continue has cleared them.
+    const { queue, updatedAtMs: _updatedAtMs, ...rest } = this.state;
+    const summary: StoredSessionState = { ...rest, holdingRequests: queue.length > 0 };
+    const serialized = JSON.stringify(summary);
+    if (serialized === this.persistedSnapshot) {
+      return;
+    }
+    this.persistedSnapshot = serialized;
+    const snapshot: StoredSessionState = { ...summary, updatedAtMs: this.state.updatedAtMs };
+    // Serialize writes so a slow older snapshot cannot overwrite a newer one.
     const write = this.stateWrite.catch(() => undefined).then(() =>
       this.deps.sessionStorage.set({ [SESSION_STORAGE_KEY]: snapshot }),
     );
     this.stateWrite = write;
-    await write;
+    try {
+      await write;
+    } catch (error) {
+      // Let the next change retry the write.
+      this.persistedSnapshot = null;
+      throw error;
+    }
   }
 
   private async persistPreferences(): Promise<void> {

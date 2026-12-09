@@ -4,6 +4,11 @@ All notable changes to this project should be recorded in this file.
 
 The format is based on Keep a Changelog, adapted for the current pre-release phase.
 
+## [Unreleased]
+
+- Captured requests are no longer written to `chrome.storage.session`. Their URLs, headers and bodies stay in memory, and storage keeps only a short session summary that changes when the session status does. Large or many held requests no longer fail with "Session storage quota bytes exceeded" or slow the queue down.
+- Requests made with `fetch()` are labelled **Fetch** in the queue. Chrome's interception reports them as XHR, so Stoplight now takes the type from Chrome's network log when it has it.
+
 ## [0.1.0-alpha.6] - 2026-12-07
 
 GitHub prerelease. The Chrome Web Store still serves alpha.5 until this version passes Store review. [Release notes](docs/release/release-status.md#v010-alpha6)

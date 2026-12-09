@@ -121,10 +121,10 @@ test.describe("Developer alpha lifecycle and retention", () => {
       const key = await beginHeldRequest(sidePanel, targetPage, "/api/explicit-detach");
       expect(server.requestsSnapshot).toHaveLength(0);
       const held = await readStorage(sidePanel);
-      expect(JSON.stringify(held.session)).toContain(SYNTHETIC_BODY);
-      expect(JSON.stringify(held.session)).toContain(SYNTHETIC_HEADER);
-      expect(JSON.stringify(held.local)).not.toContain(SYNTHETIC_BODY);
-      expect(JSON.stringify(held.local)).not.toContain(SYNTHETIC_HEADER);
+      // Captured requests stay in memory: storage holds only the session summary.
+      expect(held.session[SESSION_KEY]).toMatchObject({ debuggerStatus: "attached", holdingRequests: true });
+      expect(JSON.stringify(held)).not.toContain(SYNTHETIC_BODY);
+      expect(JSON.stringify(held)).not.toContain(SYNTHETIC_HEADER);
 
       await sidePanel.locator("#detach-button").click();
       await waitForText(sidePanel, "#status-pill", "detached");
@@ -141,7 +141,7 @@ test.describe("Developer alpha lifecycle and retention", () => {
       expect(JSON.stringify(detached)).not.toContain(SYNTHETIC_BODY);
       expect(JSON.stringify(detached)).not.toContain(SYNTHETIC_HEADER);
       expect(detached.local).toEqual(held.local);
-      expect(detached.session[SESSION_KEY]).toMatchObject({ debuggerStatus: "detached", queue: [] });
+      expect(detached.session[SESSION_KEY]).toMatchObject({ debuggerStatus: "detached", holdingRequests: false });
       await assertRearmWorks(sidePanel, targetPage, server.origin);
       expect(observedNetwork.every((url) => new URL(url).origin === server.origin)).toBe(true);
       await record(testInfo, "detach-retention-and-network", {
@@ -260,8 +260,8 @@ test.describe("Developer alpha lifecycle and retention", () => {
       server.reset();
       await beginHeldRequest(sidePanel, targetPage, "/api/browser-session-end");
       const held = await readStorage(sidePanel);
-      expect(JSON.stringify(held.session)).toContain(SYNTHETIC_BODY);
-      expect(JSON.stringify(held.local)).not.toContain(SYNTHETIC_BODY);
+      expect(held.session[SESSION_KEY]).toMatchObject({ holdingRequests: true });
+      expect(JSON.stringify(held)).not.toContain(SYNTHETIC_BODY);
       await harness.context.close();
       reopened = await launchHarnessContext(harness.profileDir, harness.extensionPath);
       const panel = await openPanel(reopened, extensionId);
