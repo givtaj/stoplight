@@ -208,8 +208,32 @@ export type PanelCommand =
   | { type: "continueAll" }
   | { type: "updateAllowlist"; origins: string[]; siteOrigin?: string | null };
 
+/** Why a request to an allowlisted origin went out without being held. */
+export type UnheldReason = "serviceWorker" | "notIntercepted";
+
+/**
+ * Traffic in the armed tab that Stoplight could not hold. Kept apart from the
+ * session state because it describes the browser, not the queue.
+ */
+export interface InterceptionNotice {
+  unheldCount: number;
+  /** The armed tab's pages bypass their service worker, so their requests can be held. */
+  serviceWorkerBypassed: boolean;
+  lastUnheld: { method: string; url: string; reason: UnheldReason } | null;
+  /** Kinds of traffic this Chrome would not let Stoplight hold for the armed tab. */
+  unavailable: Array<"serviceWorkerBypass" | "childFrames">;
+}
+
+export const EMPTY_INTERCEPTION_NOTICE: InterceptionNotice = {
+  unheldCount: 0,
+  serviceWorkerBypassed: false,
+  lastUnheld: null,
+  unavailable: [],
+};
+
 export type WorkerEvent =
   | { type: "state"; state: SessionState }
+  | { type: "interception"; notice: InterceptionNotice }
   | { type: "exampleReceipt"; requestId: string; tabId: number; title: string | null }
   | { type: "error"; message: string };
 

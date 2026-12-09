@@ -18,6 +18,7 @@ Stoplight is designed for hands-on API debugging rather than automated rewriting
 - outgoing request editing only
 - no response editing
 - no saved presets or rewrite rules
+- requests a service worker sends on its own are not held, and the panel says when an allowlisted request went out without being held
 
 The side panel shows the armed tab, the allowlist of origins that are eligible for interception, the paused queue, and a per-request editor for headers and body text. When you choose Play All, requests are released in the order they arrived.
 
@@ -39,7 +40,7 @@ Stoplight uses the Chrome Debugger API to attach to the explicitly armed tab and
 
 That permission is required because MV3 extensions cannot rely on blocking `webRequest` for this use case. The debugger permission lets Stoplight pause request-stage network traffic, inspect it, and continue it after edits are applied.
 
-Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Chrome returns the list of open pages as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
+Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Within that tab it also attaches to frames from other sites, so their requests can be held, and asks the tab’s pages to bypass their service worker until the session ends. Chrome returns the list of open pages as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
 
 In alpha.5, selecting **Show the saved title from TestYard’s POST reply** during the Notes example allows Stoplight to read that creation response through the debugger. It displays the returned title in the panel for that session. [Alpha.5 data handling](../privacy/data-handling.md#network-behavior)
 

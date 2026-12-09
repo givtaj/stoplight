@@ -210,6 +210,42 @@ export class TestServer {
       return;
     }
 
+    if (url.pathname === "/frame-host.html") {
+      // Embeds a frame from another site, which Chrome runs in its own process.
+      const src = url.searchParams.get("src") ?? "";
+      writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Frame host</title></head><body><iframe id="child" src="${src.replace(/"/g, "&quot;")}"></iframe></body></html>`);
+      return;
+    }
+
+    if (url.pathname === "/service-worker.js") {
+      // Answers every /api/ request itself, marking what it forwards.
+      writeHead(200, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
+      res.end(`self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (event) => {
+  if (!new URL(event.request.url).pathname.startsWith("/api/")) return;
+  event.respondWith((async () => {
+    const headers = new Headers(event.request.headers);
+    headers.set("x-via-service-worker", "1");
+    const body = ["GET", "HEAD"].includes(event.request.method) ? undefined : await event.request.arrayBuffer();
+    return fetch(event.request.url, { method: event.request.method, headers, body });
+  })());
+});`);
+      return;
+    }
+
+    if (url.pathname === "/service-worker-page.html") {
+      writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Service worker page</title></head><body><script>
+window.serviceWorkerReady = navigator.serviceWorker.register("/service-worker.js")
+  .then(() => navigator.serviceWorker.ready)
+  .then(() => navigator.serviceWorker.controller || new Promise((resolve) => navigator.serviceWorker.addEventListener("controllerchange", resolve)))
+  .then(() => true);
+</script></body></html>`);
+      return;
+    }
+
     if (url.pathname === "/") {
       writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Stoplight Test</title></head><body><main id="app"></main></body></html>`);

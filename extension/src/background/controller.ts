@@ -1,10 +1,12 @@
 import {
+  EMPTY_INTERCEPTION_NOTICE,
   EMPTY_SESSION_STATE,
   PREFERENCES_STORAGE_KEY,
   SESSION_STORAGE_KEY,
   type ArmTargetSnapshot,
   type ContinueBuildInput,
   type HeaderDraft,
+  type InterceptionNotice,
   type PanelCommand,
   type RequestRecord,
   type SessionEvent,
@@ -36,6 +38,22 @@ const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 const MAX_TRACKED_FETCH_CALLS = 500;
 
 type DebuggerTarget = { tabId: number; sessionId?: string };
+
+const FETCH_PATTERNS = [
+  { resourceType: "XHR", requestStage: "Request" },
+  { resourceType: "Fetch", requestStage: "Request" },
+];
+// Bounds the bookkeeping for the unheld-traffic notice on very busy pages.
+const MAX_TRACKED_REQUESTS = 2_000;
+// Child targets (cross-site frames and workers) start paused until Stoplight has
+// set up interception in them, so their first request cannot slip past.
+const AUTO_ATTACH_PARAMS = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+
+interface AttachedToTargetEvent {
+  sessionId: string;
+  targetInfo: { type: string; url?: string };
+  waitingForDebugger?: boolean;
+}
 
 /** The session summary kept in session storage. It never holds captured requests. */
 type StoredSessionState = Omit<SessionState, "queue" | "updatedAtMs"> & {
@@ -134,6 +152,18 @@ export class StoplightController {
   private recheckHeldUntilMs = 0;
   private heldRequestCheck: Promise<void> = Promise.resolve();
   private heldRequestCheckQueued = false;
+  private interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
+  // Allowlisted Fetch/XHR requests Chrome announced, keyed by debugger session and
+  // network id, and the ones that reached Fetch.requestPaused. A request that gets
+  // a response without ever being paused went out without being held.
+  private readonly watchedRequests = new Map<string, { method: string; url: string }>();
+  private readonly pausedNetworkKeys = new Set<string>();
+  // Debugger sessions ("" is the tab itself) where Fetch interception is on.
+  // Traffic is only watched there, so the moment before Fetch.enable is not
+  // reported as a request Chrome would not hold.
+  private readonly holdingSessions = new Set<string>();
+  // Child sessions that have ended. A pause from one still being captured is dropped.
+  private readonly endedSessions = new Set<string>();
 
   constructor(private readonly deps: ControllerDependencies) {}
 
@@ -145,6 +175,7 @@ export class StoplightController {
       });
     }
     listener({ type: "state", state: this.state });
+    listener({ type: "interception", notice: this.interceptionNotice });
     return () => {
       this.subscribers.delete(listener);
       if (!this.subscribers.size && this.stopWatchingActiveTab) {
@@ -345,6 +376,7 @@ export class StoplightController {
         return;
       }
 
+      this.resetInterceptionNotice();
       await this.deps.debuggerApi.sendCommand(session, "Network.enable", {
         maxPostDataSize: MAX_BODY_PREVIEW_BYTES,
       });
@@ -352,12 +384,19 @@ export class StoplightController {
         await this.safeDetach(targetTabId);
         return;
       }
+      if (await this.bypassServiceWorker(session)) {
+        this.interceptionNotice = { ...this.interceptionNotice, serviceWorkerBypassed: true };
+        this.emitInterceptionNotice();
+      }
       await this.deps.debuggerApi.sendCommand(session, "Fetch.enable", {
-        patterns: [
-          { resourceType: "XHR", requestStage: "Request" },
-          { resourceType: "Fetch", requestStage: "Request" },
-        ],
+        patterns: FETCH_PATTERNS,
       });
+      if (generation !== this.sessionGeneration) {
+        await this.safeDetach(targetTabId);
+        return;
+      }
+      this.holdingSessions.add("");
+      await this.autoAttachChildren(session);
       if (generation !== this.sessionGeneration) {
         await this.safeDetach(targetTabId);
         return;
@@ -424,6 +463,10 @@ export class StoplightController {
     this.documentLoads.clear();
     this.fetchCalls.clear();
     this.recheckHeldUntilMs = 0;
+    this.watchedRequests.clear();
+    this.pausedNetworkKeys.clear();
+    this.holdingSessions.clear();
+    this.endedSessions.clear();
     await this.transition({
       type: "debuggerDetached",
       reason,
@@ -436,12 +479,24 @@ export class StoplightController {
     method: string,
     params: unknown,
   ): Promise<void> {
+    if (method === "Target.attachedToTarget" && source.tabId === this.state.tabId) {
+      // Handled in every state: a frame or worker waiting for the debugger must
+      // always be let go, even while the session is in error.
+      await this.onChildAttached(source, params as AttachedToTargetEvent);
+      return;
+    }
     if (source.tabId !== this.state.tabId
       || !["attached", "arming"].includes(this.state.debuggerStatus)) {
       return;
     }
 
+    if (method === "Target.detachedFromTarget") {
+      await this.onChildDetached(source, params as { sessionId?: string });
+      return;
+    }
+
     if (method !== "Fetch.requestPaused") {
+      this.trackUnheldTraffic(this.toSession(source), method, params);
       const receipt = this.exampleReceipt;
       if (receipt && receipt.session.tabId === source.tabId && receipt.session.sessionId === this.toSession(source).sessionId) {
         await receipt.onNetworkEvent(method, params);
@@ -452,6 +507,12 @@ export class StoplightController {
 
     const paused = params as PausedRequestEvent;
     const session = this.toSession(source);
+    if (paused.networkId && this.watchedRequests.has(networkKey(session, paused.networkId))) {
+      this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
+    } else if (paused.networkId && this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
+      // Chrome can report the pause before Network.requestWillBeSent.
+      this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
+    }
 
     if (paused.responseStatusCode !== undefined || !this.shouldPause(paused)) {
       await this.resumeRequest(session, paused.requestId);
@@ -467,7 +528,8 @@ export class StoplightController {
         return;
       }
       const capture = await this.resolvePostData(session, paused);
-      if (generation !== this.sessionGeneration) {
+      if (generation !== this.sessionGeneration || this.endedSessions.has(session.sessionId ?? "")) {
+        // The frame that sent it went away while it was being captured.
         return;
       }
       const request = this.describePausedRequest(paused, capture, receivedAtMs);
@@ -492,6 +554,10 @@ export class StoplightController {
     source: chrome.debugger.Debuggee,
     reason: string,
   ): Promise<void> {
+    if ((source as { sessionId?: unknown }).sessionId !== undefined) {
+      // A child frame or worker session ending does not end the tab's session.
+      return;
+    }
     if (source.tabId !== this.state.tabId || this.state.debuggerStatus === "detached") {
       return;
     }
@@ -958,6 +1024,166 @@ export class StoplightController {
   }
 
   /**
+   * Requests on a page controlled by a service worker are answered by the worker
+   * before they reach the point where Fetch.requestPaused fires. Bypassing the
+   * worker, as DevTools' "Bypass for network" does, sends them to the network
+   * where they can be held. Chrome drops the override when the debugger detaches.
+   */
+  private async bypassServiceWorker(session: DebuggerTarget): Promise<boolean> {
+    try {
+      await this.deps.debuggerApi.sendCommand(session, "Network.setBypassServiceWorker", { bypass: true });
+      return true;
+    } catch {
+      this.markUnavailable("serviceWorkerBypass");
+      return false;
+    }
+  }
+
+  /** Cross-site frames run in their own process, with their own Fetch domain. */
+  private async autoAttachChildren(session: DebuggerTarget): Promise<void> {
+    try {
+      await this.deps.debuggerApi.sendCommand(session, "Target.setAutoAttach", AUTO_ATTACH_PARAMS);
+    } catch {
+      this.markUnavailable("childFrames");
+    }
+  }
+
+  private async onChildAttached(source: chrome.debugger.Debuggee, event: AttachedToTargetEvent): Promise<void> {
+    if (typeof event?.sessionId !== "string") {
+      return;
+    }
+    const child: DebuggerTarget = { tabId: source.tabId ?? 0, sessionId: event.sessionId };
+    const generation = this.sessionGeneration;
+    const settingUp = ["attached", "arming"].includes(this.state.debuggerStatus);
+    try {
+      // Dedicated workers are already covered by their frame's Fetch domain.
+      // Only a frame gets its own interception, and the same set-up for its children.
+      if (settingUp && event.targetInfo?.type === "iframe") {
+        await this.deps.debuggerApi.sendCommand(child, "Network.enable", {
+          maxPostDataSize: MAX_BODY_PREVIEW_BYTES,
+        });
+        await this.bypassServiceWorker(child);
+        await this.deps.debuggerApi.sendCommand(child, "Fetch.enable", { patterns: FETCH_PATTERNS });
+        if (generation === this.sessionGeneration) this.holdingSessions.add(event.sessionId);
+        await this.deps.debuggerApi.sendCommand(child, "Target.setAutoAttach", AUTO_ATTACH_PARAMS);
+      }
+    } catch {
+      if (generation === this.sessionGeneration) {
+        this.markUnavailable("childFrames");
+      }
+    } finally {
+      if (event.waitingForDebugger) {
+        // Never leave a frame or worker frozen, whatever happened above.
+        await this.deps.debuggerApi.sendCommand(child, "Runtime.runIfWaitingForDebugger").catch(() => undefined);
+      }
+    }
+  }
+
+  /** A frame that goes away takes the requests it was holding with it. */
+  private async onChildDetached(source: chrome.debugger.Debuggee, event: { sessionId?: string }): Promise<void> {
+    if (typeof event?.sessionId !== "string") {
+      return;
+    }
+    this.holdingSessions.delete(event.sessionId);
+    this.endedSessions.add(event.sessionId);
+    const prefix = `${event.sessionId}|`;
+    for (const key of Array.from(this.watchedRequests.keys())) {
+      if (key.startsWith(prefix)) this.watchedRequests.delete(key);
+    }
+    for (const key of Array.from(this.pausedNetworkKeys)) {
+      if (key.startsWith(prefix)) this.pausedNetworkKeys.delete(key);
+    }
+    const orphaned = Array.from(this.pendingRequests)
+      .filter(([requestId, pending]) => pending.session.tabId === source.tabId
+        && pending.session.sessionId === event.sessionId
+        && !this.continuingRequests.has(requestId))
+      .map(([requestId]) => requestId);
+    await this.discardRequests(orphaned);
+  }
+
+  /**
+   * Notices allowlisted Fetch/XHR traffic that was answered without ever being
+   * paused, so the panel can say so instead of looking like nothing happened.
+   */
+  private trackUnheldTraffic(session: DebuggerTarget, method: string, params: unknown): void {
+    const event = params as {
+      requestId?: unknown;
+      type?: unknown;
+      request?: { url?: unknown; method?: unknown };
+      response?: { fromServiceWorker?: unknown };
+    } | null;
+    if (typeof event?.requestId !== "string") {
+      return;
+    }
+    const key = networkKey(session, event.requestId);
+    if (method === "Network.requestWillBeSent") {
+      const url = typeof event.request?.url === "string" ? event.request.url : "";
+      const origin = /^https?:/i.test(url) ? getOrigin(url) : null;
+      if ((event.type === "Fetch" || event.type === "XHR") && origin && this.state.originAllowlist.includes(origin)
+        && this.holdsSession(session) && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
+        this.watchedRequests.set(key, {
+          method: typeof event.request?.method === "string" ? event.request.method : "GET",
+          url,
+        });
+      } else {
+        this.watchedRequests.delete(key);
+      }
+      return;
+    }
+    if (method === "Network.responseReceived") {
+      const watched = this.watchedRequests.get(key);
+      this.watchedRequests.delete(key);
+      const wasPaused = this.pausedNetworkKeys.delete(key);
+      if (watched && !wasPaused) {
+        this.interceptionNotice = {
+          ...this.interceptionNotice,
+          unheldCount: this.interceptionNotice.unheldCount + 1,
+          lastUnheld: {
+            ...watched,
+            reason: event.response?.fromServiceWorker === true ? "serviceWorker" : "notIntercepted",
+          },
+        };
+        this.emitInterceptionNotice();
+      }
+      return;
+    }
+    if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
+      this.watchedRequests.delete(key);
+      this.pausedNetworkKeys.delete(key);
+    }
+  }
+
+  private holdsSession(session: DebuggerTarget): boolean {
+    return this.holdingSessions.has(session.sessionId ?? "");
+  }
+
+  private markUnavailable(kind: InterceptionNotice["unavailable"][number]): void {
+    if (this.interceptionNotice.unavailable.includes(kind)) {
+      return;
+    }
+    this.interceptionNotice = {
+      ...this.interceptionNotice,
+      unavailable: [...this.interceptionNotice.unavailable, kind],
+    };
+    this.emitInterceptionNotice();
+  }
+
+  private resetInterceptionNotice(): void {
+    this.watchedRequests.clear();
+    this.pausedNetworkKeys.clear();
+    this.holdingSessions.clear();
+    this.endedSessions.clear();
+    this.interceptionNotice = EMPTY_INTERCEPTION_NOTICE;
+    this.emitInterceptionNotice();
+  }
+
+  private emitInterceptionNotice(): void {
+    for (const subscriber of this.subscribers) {
+      subscriber({ type: "interception", notice: this.interceptionNotice });
+    }
+  }
+
+  /**
    * Chrome's Fetch domain reports fetch() calls as "XHR". The Network domain
    * reports the real type, usually before the request is held. When it comes
    * later, onPageNetworkEvent relabels the queued request.
@@ -1283,6 +1509,10 @@ export class StoplightController {
   private now(): number {
     return this.deps.clock?.() ?? Date.now();
   }
+}
+
+function networkKey(session: DebuggerTarget, networkId: string): string {
+  return `${session.sessionId ?? ""}|${networkId}`;
 }
 
 function toErrorMessage(error: unknown): string {

@@ -127,6 +127,8 @@ button:disabled { cursor: default; }
 .banner, .notice { border-left: 3px solid; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; }
 .banner { margin-bottom: 12px; background: #382628; color: var(--red); }
 .notice { margin: 0 14px 10px; color: #f7dfb8; border-color: #dba75e; background: #302a20; }
+.interception-notice { margin: 0 0 10px; }
+.interception-notice a { color: inherit; }
 
 .disclosure { min-width: 0; }
 .example-guide { margin: 8px 2px 0; }

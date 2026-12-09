@@ -122,7 +122,8 @@ Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stopli
 - Request editing is outgoing-only.
 - Responses are not editable.
 - Multipart bodies, bodies declared with nontext content types, bodies that are not valid UTF-8 and bodies Chrome cannot show in full are inspect-only: the body continues unchanged, and the request’s headers can still be edited. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
-- Requests on a page controlled by a service worker, and requests made inside a cross-site iframe, are not intercepted. They are sent without appearing in the queue.
+- While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their Fetch and XHR calls can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. Requests from cross-site iframes in the armed tab are held too.
+- Requests a service worker or shared worker sends on its own, and `navigator.sendBeacon` pings, are not held. When an allowlisted Fetch or XHR call goes out without being held, the panel says so and names the last one. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - A header edit does not survive a 307 or 308 redirect. Chrome sends the redirected request with the page’s original headers. [What happens to held requests?](docs/request-support.md#what-happens-to-held-requests)
 - Static assets are auto-continued and are not part of the paused queue in v0.1.
 - A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.
