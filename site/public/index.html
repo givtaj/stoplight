@@ -3,16 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f6f7ef">
-  <meta name="description" content="Pause a request from one Chrome tab, inspect the JSON, and choose what the app receives. Try Stoplight with a browser-local sample.">
+  <meta name="theme-color" content="#f7f8f0">
+  <title>Stoplight · Pause, edit and continue API requests in Chrome</title>
+  <meta name="description" content="Stoplight is a free Chrome extension that pauses Fetch and XHR requests from one tab so you can read and edit the headers and JSON body before they are sent. No proxy, no certificates, no code changes.">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Stoplight · What did your form actually send?</title>
+  <link rel="canonical" href="https://stoplight.givtaj.workers.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Stoplight">
+  <meta property="og:url" content="https://stoplight.givtaj.workers.dev/">
+  <meta property="og:title" content="Stoplight · Pause, edit and continue API requests in Chrome">
+  <meta property="og:description" content="Hold a request from one Chrome tab, change its headers or JSON body, then send it. Free and open source.">
+  <meta property="og:image" content="https://stoplight.givtaj.workers.dev/assets/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Stoplight holding a POST request whose JSON title was edited from Red light to Green light.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/stoplight.png">
   <link rel="preload" href="assets/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="site.css">
   <link rel="stylesheet" href="demo.css">
   <script defer src="demo.js"></script>
+  <script defer src="site.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -20,25 +32,35 @@
     <div class="wrap topbar">
       <a class="brand" href="#main" aria-label="Stoplight home"><img src="assets/stoplight.png" width="36" height="36" alt=""><span>Stoplight</span></a>
       <nav class="nav" aria-label="Main navigation">
-        <a href="#demo">Demo</a>
-        <a href="#field-test">Field test</a>
+        <a href="#how">How it works</a>
+        <a href="#privacy">Permissions and privacy</a>
         <a href="https://github.com/givtaj/stoplight">GitHub</a>
       </nav>
-      <a class="store" href="https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk">Add to Chrome</a>
+      <a class="button primary store" href="https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk">Add to Chrome</a>
     </div>
   </header>
+
   <main id="main" tabindex="-1">
     <div class="wrap hero">
       <section class="intro" aria-labelledby="headline">
-        <p class="product-type">Chrome request editor</p>
-        <h1 id="headline">What did your form <em>actually</em> send?</h1>
-        <p class="lede">A form can look right and still send the wrong JSON. Stoplight pauses an outgoing request in one Chrome tab so you can inspect its payload, change a field, and choose when to send it.</p>
-        <div class="hero-actions"><a class="button primary" href="#demo">Try the sample</a><a class="text-link" href="#field-test">See the real request</a></div>
+        <p class="eyebrow">Chrome extension · Free and open source</p>
+        <h1 id="headline">Pause a request before it leaves Chrome. <em>Edit it.</em> Then send it.</h1>
+        <p class="lede">Stoplight holds Fetch and XHR requests from one tab in Chrome’s side panel. Read the headers and body, change a JSON field, and continue when you are ready. No proxy, no certificates, no code changes.</p>
+        <div class="hero-actions">
+          <a class="button primary large" href="https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk">Add to Chrome, it’s free</a>
+          <a class="text-link" href="#demo">Try it in this page first</a>
+        </div>
+        <ul class="facts">
+          <li>No account</li>
+          <li>No telemetry</li>
+          <li>MIT licensed</li>
+          <li>Works only on the tab you choose</li>
+        </ul>
       </section>
       <section class="rq" id="demo" aria-labelledby="inspector-heading" tabindex="-1" data-inspector>
   <header class="rq-head">
-    <h2 id="inspector-heading">Request inspector</h2>
-    <span class="rq-local">Browser-local demo</span>
+    <h2 id="inspector-heading">Held request</h2>
+    <span class="rq-local">Live demo, runs in this page</span>
   </header>
   <div class="rq-main">
     <div class="rq-request">
@@ -55,11 +77,11 @@
       <button class="rq-edit" type="button" data-edit>Use green title</button>
       <button class="rq-send" type="button" data-continue>Continue unchanged</button>
     </div>
-    <noscript><p class="rq-fallback">This sample starts paused. Enable JavaScript to change the title and continue it, or <a href="https://github.com/givtaj/stoplight/blob/52ba05c4f02594c100e004c181be9d6fc1defa43/docs/release/release-status.md#first-chrome-web-store-release">see the recorded result</a>.</p></noscript>
+    <noscript><p class="rq-fallback">This sample starts paused. Enable JavaScript to change the title and continue it, or <a href="https://github.com/givtaj/stoplight#try-it-with-a-note">follow the real walkthrough</a>.</p></noscript>
   </div>
   <div class="rq-receipt" data-receipt>
     <div class="rq-receipt-info">
-      <h3 tabindex="-1" data-receipt-heading>Simulated app receipt</h3>
+      <h3 tabindex="-1" data-receipt-heading>What the app receives</h3>
       <p data-result>Waiting for you to continue.</p>
     </div>
     <button class="rq-reset" type="button" data-reset hidden>Reset demo</button>
@@ -67,29 +89,93 @@
   <p class="rq-sr" role="status" aria-atomic="true" data-announcement></p>
 </section>
     </div>
-    <section class="field" id="field-test" aria-labelledby="field-title">
-      <div class="wrap">
-        <div class="field-intro">
-          <div><p class="section-type">Chrome field test</p><h2 id="field-title">What the app <em>saved.</em></h2></div>
-          <p>In TestYard Notes the form said <strong>Red light</strong>. A tester edited the title in the held request, chose <strong>Continue Edited</strong>, and let the list refresh. After detaching Stoplight and reloading the page, the saved note still read <strong>Green light</strong>.</p>
+
+    <section class="band uses" aria-labelledby="uses-title">
+      <div class="wrap stack">
+        <h2 id="uses-title">What people use it for</h2>
+        <div class="use-grid">
+          <div class="use"><h3>Test what the server accepts</h3><p>Send a value the form would never let you type and see whether the API rejects it.</p></div>
+          <div class="use"><h3>Reproduce a bug report</h3><p>Recreate the exact bad payload from a report without changing any frontend code.</p></div>
+          <div class="use"><h3>See what really gets sent</h3><p>A form can look right and still send the wrong JSON. Read the body and headers before they go.</p></div>
+          <div class="use"><h3>Check loading states</h3><p>Hold a save as long as you like and watch how your spinner, disabled button and retry logic behave.</p></div>
         </div>
-        <figure>
-          <picture>
-            <source media="(max-width: 600px)" srcset="assets/testyard-mobile.png" width="840" height="1518">
-            <img class="evidence-image" src="assets/testyard-desktop.png" alt="The TestYard form contains Red light. The Stoplight side panel shows the edited JSON title, Green light, and the reloaded note shows that same edited title." width="1530" height="860" loading="lazy">
-          </picture>
-          <figcaption><span>TestYard Notes · Store-installed alpha.4 · November 2026</span><a class="text-link" href="https://github.com/givtaj/stoplight/blob/52ba05c4f02594c100e004c181be9d6fc1defa43/docs/release/release-status.md#first-chrome-web-store-release">Read the test record</a></figcaption>
-        </figure>
       </div>
     </section>
-    <section class="wrap own-tab" aria-labelledby="own-title">
-      <div><p class="section-type">Using the extension</p><h2 id="own-title">Try it on <em>your tab.</em></h2></div>
-      <div class="instructions">
-        <p>Open the side panel on a test site, check the target, and choose <strong>Arm Current Tab</strong>. Trigger a save to hold a matching Fetch or XHR request. Chrome shows a debugger notice while Stoplight is attached.</p>
-        <p class="inline-links"><a class="text-link" href="https://github.com/givtaj/stoplight#try-it-with-a-note">Follow the TestYard walkthrough</a><a class="text-link" href="https://github.com/givtaj/stoplight/blob/master/docs/privacy/data-handling.md">Permissions and data handling</a></p>
+
+    <section class="wrap stack section" id="how" aria-labelledby="how-title">
+      <h2 id="how-title">Three steps, <em>about a minute.</em></h2>
+      <ol class="steps">
+        <li><span class="step-no" aria-hidden="true">01</span><h3>Turn it on for one tab</h3><p>Open the side panel on the site you are testing, check the address it shows, and choose <strong>Arm Current Tab</strong>.</p></li>
+        <li><span class="step-no" aria-hidden="true">02</span><h3>Use your app as normal</h3><p>Click save, submit the form, load the list. Matching requests wait in a queue instead of leaving the browser.</p></li>
+        <li><span class="step-no" aria-hidden="true">03</span><h3>Edit, then continue</h3><p>Change the headers or body and send your version, send the original, or release the whole queue in order.</p></li>
+      </ol>
+      <figure>
+        <picture>
+          <source media="(max-width: 600px)" srcset="assets/testyard-mobile.webp" width="840" height="1518">
+          <img class="evidence-image" src="assets/testyard-desktop.webp" alt="A notes app form says Red light. The Stoplight side panel shows the held request with its title edited to Green light, and after reload the saved note reads Green light." width="1530" height="860" loading="lazy">
+        </picture>
+        <figcaption><span>A real run on a public practice site: the form said Red light, and the server saved Green light.</span><a class="text-link" href="https://github.com/givtaj/stoplight#try-it-with-a-note">Follow the same walkthrough</a></figcaption>
+      </figure>
+    </section>
+
+    <section class="band dark" id="privacy" aria-labelledby="privacy-title">
+      <div class="wrap split">
+        <div class="stack">
+          <h2 id="privacy-title">Chrome will warn you about the debugger. <em>Here is why.</em></h2>
+          <p class="lede">Pausing a request needs Chrome’s Debugger API, the same one DevTools uses. Chrome shows a banner the whole time Stoplight is attached, and the banner goes away when you detach.</p>
+          <p><a class="text-link" href="https://github.com/givtaj/stoplight/blob/master/docs/privacy/data-handling.md">Read the full data handling policy</a></p>
+        </div>
+        <ul class="trust">
+          <li><strong>No access to your sites by default.</strong> Stoplight asks for no host permissions and adds no content scripts. It sees nothing until you arm a tab.</li>
+          <li><strong>One tab at a time.</strong> It attaches only to the tab you choose and runs no code in the page.</li>
+          <li><strong>Nothing leaves your browser.</strong> No backend, no analytics, no account. Held requests are cleared when you detach.</li>
+          <li><strong>Open source.</strong> MIT licensed. Each release is published on GitHub with checksums so you can check the build.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="wrap stack section" aria-labelledby="fit-title">
+      <h2 id="fit-title">Where it fits</h2>
+      <div class="table-scroll" role="region" aria-labelledby="fit-title" tabindex="0">
+        <table class="compare">
+          <thead>
+            <tr><td></td><th scope="col">DevTools Network tab</th><th scope="col">Desktop proxy</th><th scope="col" class="ours">Stoplight</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Edit a request before it is sent</th><td>No, you see it afterwards</td><td>Yes</td><td class="ours">Yes</td></tr>
+            <tr><th scope="row">Setup</th><td>Built in</td><td>Install it, trust its certificate, route traffic through it</td><td class="ours">One click from the Chrome Web Store</td></tr>
+            <tr><th scope="row">What it can see</th><td>The inspected tab</td><td>Everything routed through it</td><td class="ours">The one tab you arm</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="limits"><strong>What it does not do yet:</strong> edit responses, save rewrite rules, or work on more than one tab. It is a manual tool for hands-on debugging, and it is still an early release. <a class="text-link" href="https://github.com/givtaj/stoplight/blob/master/docs/request-support.md">Which requests can be held</a></p>
+    </section>
+
+    <section class="band closing" aria-labelledby="closing-title">
+      <div class="wrap closing-row">
+        <div class="stack">
+          <h2 id="closing-title">Try it on <em>your own tab.</em></h2>
+          <p>Free on the Chrome Web Store. Needs desktop Chrome 118 or newer.</p>
+        </div>
+        <div class="closing-actions">
+          <a class="button inverse large" href="https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk">Add to Chrome</a>
+          <button class="copy-link" type="button" data-copy-link hidden>On your phone? Copy the link for later</button>
+          <p class="copy-status" role="status" data-copy-status></p>
+        </div>
       </div>
     </section>
   </main>
-  <footer><div class="wrap footer-row"><a class="brand footer-brand" href="#main"><img src="assets/stoplight.png" width="28" height="28" alt="">Stoplight</a><a href="https://github.com/givtaj/stoplight/issues">Feedback on GitHub</a></div></footer>
+
+  <footer>
+    <div class="wrap footer-row">
+      <a class="brand footer-brand" href="#main"><img src="assets/stoplight.png" width="28" height="28" alt="">Stoplight</a>
+      <nav class="footer-nav" aria-label="Footer">
+        <a href="https://github.com/givtaj/stoplight">Source on GitHub</a>
+        <a href="https://github.com/givtaj/stoplight/blob/master/docs/privacy/data-handling.md">Privacy</a>
+        <a href="https://github.com/givtaj/stoplight/blob/master/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/givtaj/stoplight/issues">Report a problem</a>
+      </nav>
+    </div>
+  </footer>
 </body>
 </html>
