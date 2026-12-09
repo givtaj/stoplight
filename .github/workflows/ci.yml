@@ -69,8 +69,19 @@ jobs:
       - name: Build extension
         run: npm run build
 
-      - name: Install Chromium for the data-use checks
+      - name: Install Chromium for the browser tests
         run: npx playwright install --with-deps chromium
 
-      - name: Verify the built extension's data handling
-        run: xvfb-run -a npm run test:e2e -- data-use.spec.ts
+      # The extension tests launch a headed Chromium (extensions and the side
+      # panel need it), so they run under a virtual display instead of headless.
+      - name: Browser tests (full suite)
+        run: xvfb-run -a npm run test:e2e -- --reporter=list
+
+      - name: Upload Playwright results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results
+          path: extension/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
