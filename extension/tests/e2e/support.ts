@@ -361,6 +361,7 @@ export async function launchHarnessContext(
   options: { installViaCdp?: boolean; notesFixturePort?: string } = {},
 ): Promise<BrowserContext> {
   const browserExecutablePath = resolveBrowserExecutablePath();
+  enableDeveloperMode(profileDir);
   return chromium.launchPersistentContext(profileDir, {
     headless: false,
     // Only these isolated test contexts trust the ephemeral loopback fixture cert.
@@ -622,6 +623,25 @@ function resolveExtensionPath(): string {
   }
 
   return path.resolve(process.cwd(), "dist");
+}
+
+// Current Chrome (checked on 158) only loads an unpacked extension again after
+// chrome.runtime.reload() when Developer mode is on in the profile. Fresh test
+// profiles start with it off, so turn it on before every launch, keeping any
+// preferences an earlier launch of the same profile wrote.
+function enableDeveloperMode(profileDir: string): void {
+  const preferencesPath = path.join(profileDir, "Default", "Preferences");
+  let preferences: Record<string, any> = {};
+  try {
+    preferences = JSON.parse(fs.readFileSync(preferencesPath, "utf8"));
+  } catch {
+    // Missing or unreadable: start from an empty preferences file.
+  }
+  preferences.extensions ??= {};
+  preferences.extensions.ui ??= {};
+  preferences.extensions.ui.developer_mode = true;
+  fs.mkdirSync(path.dirname(preferencesPath), { recursive: true });
+  fs.writeFileSync(preferencesPath, JSON.stringify(preferences));
 }
 
 function resolveBrowserExecutablePath(): string | null {

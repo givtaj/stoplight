@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 
 ## [Unreleased]
 
+- Captured requests are no longer written to `chrome.storage.session`. Their URLs, headers and bodies stay in memory, and storage keeps only a short session summary that changes when the session status does. Large or many held requests no longer fail with "Session storage quota bytes exceeded" or slow the queue down.
+- Requests made with `fetch()` are labelled **Fetch** in the queue. Chrome's interception reports them as XHR, so Stoplight now takes the type from Chrome's network log when it has it.
 - Requests on pages controlled by a service worker, and requests from cross-site iframes, are now held. While a tab is armed its pages bypass their service worker, as DevTools’ **Bypass for network** does. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - When an allowlisted Fetch or XHR call goes out without being held, the queue shows a notice with the count and the last request, instead of looking as if nothing happened.
 

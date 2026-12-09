@@ -165,6 +165,12 @@ export type SessionEvent =
       timestampMs: number;
     }
   | {
+      type: "setResourceType";
+      networkId: string;
+      resourceType: string;
+      timestampMs: number;
+    }
+  | {
       type: "debuggerDetached";
       reason: string;
       timestampMs: number;

@@ -19,21 +19,21 @@ These commitments also apply to information derived from tab or request data.
 
 Stoplight stores the following browser-local data:
 
-- The armed tab session state, including the current queue of paused requests.
+- A summary of the armed tab session: its status, the armed tab and whether requests are held. The queue of paused requests is not stored.
 - The shown arm target URL and title, plus the current tab URL and title while a session is active.
 - The per-origin allowlist used to decide which requests should be paused.
-- Captured request URLs (including query strings), methods, headers and available request bodies needed to present the paused queue and continue requests. These may contain cookies, authorization tokens, personal data or other secrets from the website being debugged.
+- Captured request URLs (including query strings), methods, headers and available request bodies needed to present the paused queue and continue requests. These may contain cookies, authorization tokens, personal data or other secrets from the website being debugged. They are kept only in the memory of Stoplight's background worker and the open panel, never written to extension storage.
 - Session status, timestamps, forwarded-request counts and the latest error/detach reason.
 
 ## Data Location
 
-- Session state is stored in `chrome.storage.session`.
+- The session summary is stored in `chrome.storage.session`. Captured requests stay in memory.
 - Lightweight preferences are stored in `chrome.storage.local`.
 - The Rust/WASM code runs locally inside the extension bundle.
 
 ## Retention and Clearing
 
-On successful storage writes, continuing a request removes it from the stored queue, and detaching clears the queue and its captured headers/bodies. The session can retain tab URL/title, origin allowlist, counters and status metadata. A storage-write failure produces an error; the previous stored snapshot may remain. Disable or remove Stoplight, or restart Chrome, to clear session storage if normal clearing fails. Editor drafts live in the panel's memory, rather than the persistent origin preferences.
+Captured requests leave memory when they are continued, when the page cancels them, on **Detach**, and when Chrome stops or restarts Stoplight's background worker. A restarted worker always detaches and starts with an empty queue, so there is nothing to restore. The stored session summary can retain tab URL/title, origin allowlist, counters and status metadata. A storage-write failure produces an error; the previous stored summary may remain. Disable or remove Stoplight, or restart Chrome, to clear session storage if normal clearing fails. Editor drafts live in the panel's memory, rather than the persistent origin preferences.
 
 Chrome clears `storage.session` when the extension is disabled, reloaded or updated, and when the browser restarts. Origin allowlists in `storage.local` survive those actions. Removing Stoplight clears its local extension storage. Clearing ordinary browsing history is not a reliable way to remove extension preferences. These storage lifetimes follow [Chrome's storage documentation](https://developer.chrome.com/docs/extensions/reference/api/storage#storage-areas); the release receipt records which lifecycle paths were exercised.
 
