@@ -1898,6 +1898,59 @@ describe("StoplightController", () => {
       expect(notices.length).toBe(before);
     });
 
+    it("drops a frame's request that was still being captured when the frame went away", async () => {
+      const { controller } = await armedWithNotices();
+      const body = deferred<unknown>();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => method === "Network.getRequestPostData" ? body.promise : undefined);
+      const paused = pausedRequest("late");
+      paused.request.postData = undefined;
+      const pausing = controller.handleDebuggerEvent(frame, "Fetch.requestPaused", paused);
+      await vi.waitFor(() => expect(debuggerApi.sendCommand.mock.calls.some(([, method]) => method === "Network.getRequestPostData")).toBe(true));
+      await controller.handleDebuggerEvent(page, "Target.detachedFromTarget", { sessionId: frame.sessionId });
+      body.resolve({ postData: "x" });
+      await pausing;
+      expect(controller.getState().queue).toEqual([]);
+    });
+
+    it("lets a new frame run even when the session is in error", async () => {
+      const { controller } = await armedWithNotices();
+      await controller.handleDebuggerEvent(page, "Fetch.requestPaused", pausedRequest("one"));
+      const state = controller.getState();
+      (controller as unknown as { state: SessionState }).state = { ...state, debuggerStatus: "error" };
+      debuggerApi.sendCommand.mockClear();
+      await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+        sessionId: frame.sessionId, targetInfo: { type: "iframe" }, waitingForDebugger: true,
+      });
+      expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith(frame, "Runtime.runIfWaitingForDebugger");
+    });
+
+    it("keeps the tab's session when only a frame's debugger session ends", async () => {
+      const { controller } = await armedWithNotices();
+      await controller.handleDebuggerDetach(frame, "target_closed");
+      expect(controller.getState().debuggerStatus).toBe("attached");
+    });
+
+    it("does not report traffic from before holding started, or blob reads", async () => {
+      const controller = makeController();
+      const notices: InterceptionNotice[] = [];
+      controller.subscribe((event) => { if (event.type === "interception") notices.push(event.notice); });
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
+        if (method === "Network.setBypassServiceWorker") {
+          // A polling page fires between Network.enable and Fetch.enable.
+          await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+            requestId: "early", type: "Fetch", request: { url: "https://example.com/api/poll", method: "GET" },
+          });
+        }
+      });
+      await controller.armActiveTab();
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: "early", type: "Fetch", response: {} });
+      await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+        requestId: "blob", type: "Fetch", request: { url: "blob:https://example.com/0f1e", method: "GET" },
+      });
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: "blob", type: "Fetch", response: {} });
+      expect(notices.at(-1)?.unheldCount).toBe(0);
+    });
+
     it("starts each session with a clean notice", async () => {
       const { controller, latest } = await armedWithNotices();
       await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {

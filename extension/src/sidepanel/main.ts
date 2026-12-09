@@ -85,7 +85,7 @@ appRoot.innerHTML = `
           <span id="request-phase" class="phase-label">idle</span>
           <span id="phase-detail"></span>
         </div>
-        <div id="interception-notice" class="notice interception-notice" role="status" hidden></div>
+        <div id="interception-notice" class="notice interception-notice" hidden></div>
         <p id="example-receipt" class="example-receipt" role="status" hidden></p>
         <div id="queue-list" class="queue-list"></div>
         <p id="queue-hint" class="hint queue-hint" hidden>Play All sends originals in order and discards drafts.</p>
@@ -839,7 +839,6 @@ function renderInterceptionNotice(): void {
     return;
   }
   const html = `${lines.map((line) => `<span>${line}</span>`).join(" ")} <a href="${MISSING_REQUEST_HELP}" target="_blank" rel="noopener noreferrer">Why?</a>`;
-  // Rewriting unchanged text would make a screen reader announce it again.
   if (refs.interceptionNotice.dataset.html !== html) {
     refs.interceptionNotice.dataset.html = html;
     refs.interceptionNotice.innerHTML = html;
