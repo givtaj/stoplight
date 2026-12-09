@@ -1,10 +1,38 @@
 name: CI
 
+# Skip CI when a change touches no code: the build and tests only read
+# extension/, crates/, Cargo.toml and Cargo.lock (scripts/ is release
+# packaging, so it still triggers a run).
 on:
   push:
     branches:
       - master
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "site/**"
+      - "demo/**"
+      - "outputs/**"
+      - "qa/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.txt"
+      - ".github/social-preview.png"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "site/**"
+      - "demo/**"
+      - "outputs/**"
+      - "qa/**"
+      - "LICENSE"
+      - "THIRD_PARTY_NOTICES.txt"
+      - ".github/social-preview.png"
+
+# Cancel an in-progress run when a newer commit lands on the same ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   rust:
@@ -70,7 +98,8 @@ jobs:
         run: npm run build
 
       - name: Install Chromium for the browser tests
-        run: npx playwright install --with-deps chromium
+        # Tests run headed only, so skip the unused headless shell download.
+        run: npx playwright install --with-deps --no-shell chromium
 
       # The extension tests launch a headed Chromium (extensions and the side
       # panel need it), so they run under a virtual display instead of headless.
