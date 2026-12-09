@@ -169,17 +169,19 @@ export class StoplightController {
     ] as StoplightPreferences | undefined;
 
     this.preferences = storedPreferences ?? { allowlistsByOrigin: {} };
-    const { holdingRequests = false, ...storedState } = stored ?? {};
+    const { holdingRequests: _holdingRequests, ...storedState } = stored ?? {};
     // Captured requests are never stored, so a restarted worker starts with an
     // empty queue whatever an older snapshot held.
     this.state = stored ? { ...EMPTY_SESSION_STATE, ...storedState, queue: [] } : EMPTY_SESSION_STATE;
     this.persistedSnapshot = stored ? JSON.stringify(stored) : null;
 
     if (this.state.debuggerStatus === "attached" || this.state.debuggerStatus === "arming"
-      || (this.state.debuggerStatus === "error" && holdingRequests)) {
+      || this.state.debuggerStatus === "error") {
       if (typeof this.state.tabId === "number") {
         // A service-worker restart can leave the debugger transport attached.
-        // Detach it so any request Chrome still holds is released.
+        // Detach it so any request Chrome still holds is released. An errored
+        // session is detached too: a detach that failed on an earlier restart
+        // leaves no stored queue to say whether Chrome still holds requests.
         const detached = await this.safeDetach(this.state.tabId);
         if (!detached) {
           await this.transition({
@@ -867,6 +869,15 @@ export class StoplightController {
         if (this.fetchCalls.size > MAX_TRACKED_FETCH_CALLS) {
           this.fetchCalls.delete(this.fetchCalls.values().next().value as string);
         }
+        // Chrome does not always report the request before it is held.
+        if (this.state.queue.some((request) => request.networkId === networkId && request.resourceType === "XHR")) {
+          await this.transition({
+            type: "setResourceType",
+            networkId,
+            resourceType: "Fetch",
+            timestampMs: this.now(),
+          });
+        }
       }
       return;
     }
@@ -948,7 +959,8 @@ export class StoplightController {
 
   /**
    * Chrome's Fetch domain reports fetch() calls as "XHR". The Network domain
-   * reports the real type before the request is held, so use it when known.
+   * reports the real type, usually before the request is held. When it comes
+   * later, onPageNetworkEvent relabels the queued request.
    */
   private displayedResourceType(paused: PausedRequestEvent): string {
     const resourceType = paused.resourceType ?? "Other";

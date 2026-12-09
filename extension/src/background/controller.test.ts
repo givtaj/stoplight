@@ -129,6 +129,12 @@ function createMockWasm(): StoplightWasmApi {
             updatedAtMs: event.timestampMs,
           };
         }
+        case "setResourceType":
+          return {
+            ...state,
+            queue: state.queue.map((request) => request.networkId === event.networkId ? { ...request, resourceType: event.resourceType } : request),
+            updatedAtMs: event.timestampMs,
+          };
         case "debuggerDetached":
           return {
             ...state,
@@ -1394,6 +1400,34 @@ describe("StoplightController", () => {
     expect(controller.getState().queue.map(({ id, resourceType }) => [id, resourceType])).toEqual([
       ["fetch", "Fetch"], ["xhr", "XHR"], ["unknown", "XHR"],
     ]);
+  });
+
+  it("relabels a held request as Fetch when Chrome reports the fetch() call after holding it", async () => {
+    const controller = makeController();
+    await controller.hydrate();
+    await controller.armActiveTab();
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("late"), resourceType: "XHR" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("xhr"), resourceType: "XHR" });
+    expect(controller.getState().queue.map(({ resourceType }) => resourceType)).toEqual(["XHR", "XHR"]);
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Network.requestWillBeSent", { requestId: "network-late", type: "Fetch" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Network.requestWillBeSent", { requestId: "network-xhr", type: "XHR" });
+    expect(controller.getState().queue.map(({ id, resourceType }) => [id, resourceType])).toEqual([["late", "Fetch"], ["xhr", "XHR"]]);
+  });
+
+  it("retries the detach on the next restart when the previous restart could not detach", async () => {
+    const sessionStorage = createStorage({
+      [SESSION_STORAGE_KEY]: { ...EMPTY_SESSION_STATE, queue: undefined, tabId: 12, debuggerStatus: "attached", holdingRequests: true },
+    });
+    debuggerApi.detach.mockRejectedValueOnce(new Error("Transport temporarily unavailable"));
+    const first = makeController({ sessionStorage });
+    await first.hydrate();
+    expect(first.getState().debuggerStatus).toBe("error");
+    expect((await sessionStorage.get(SESSION_STORAGE_KEY))[SESSION_STORAGE_KEY]).toMatchObject({ debuggerStatus: "error", holdingRequests: false });
+    debuggerApi.detach.mockClear();
+    const second = makeController({ sessionStorage });
+    await second.hydrate();
+    expect(debuggerApi.detach).toHaveBeenCalledExactlyOnceWith({ tabId: 12 });
+    expect(second.getState().debuggerStatus).toBe("detached");
   });
 
   it("detaches after a restart that interrupted an errored session holding requests", async () => {

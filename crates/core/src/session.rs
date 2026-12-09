@@ -42,6 +42,11 @@ pub enum SessionEvent {
         request_ids: Vec<String>,
         timestamp_ms: i64,
     },
+    SetResourceType {
+        network_id: String,
+        resource_type: String,
+        timestamp_ms: i64,
+    },
     DebuggerDetached {
         reason: String,
         timestamp_ms: i64,
@@ -165,6 +170,22 @@ pub fn reduce_session_event(mut state: SessionState, event: SessionEvent) -> Ses
                 .retain(|request| !request_ids.contains(&request.id));
             if state.queue.is_empty() && state.request_phase == RequestPhase::Held {
                 state.request_phase = RequestPhase::Waiting;
+            }
+            state.updated_at_ms = timestamp_ms;
+            state
+        }
+        SessionEvent::SetResourceType {
+            network_id,
+            resource_type,
+            timestamp_ms,
+        } => {
+            // Chrome can name a request's real type only after it is held.
+            for request in state
+                .queue
+                .iter_mut()
+                .filter(|request| request.network_id.as_deref() == Some(network_id.as_str()))
+            {
+                request.resource_type = resource_type.clone();
             }
             state.updated_at_ms = timestamp_ms;
             state
@@ -437,5 +458,34 @@ mod tests {
 
         assert_eq!(state.debugger_status, DebuggerStatus::Detached);
         assert_eq!(state.detached_reason, Some("canceled_by_user".into()));
+    }
+
+    #[test]
+    fn set_resource_type_relabels_only_the_matching_network_request() {
+        let mut fetch = request("fetch");
+        fetch.network_id = Some("net-1".into());
+        fetch.resource_type = "XHR".into();
+        let mut other = request("other");
+        other.network_id = Some("net-2".into());
+        other.resource_type = "XHR".into();
+        let state = SessionState {
+            queue: vec![fetch, other],
+            ..SessionState::default()
+        };
+        let relabelled = reduce_session_event(
+            state,
+            SessionEvent::SetResourceType {
+                network_id: "net-1".into(),
+                resource_type: "Fetch".into(),
+                timestamp_ms: 20,
+            },
+        );
+        let labels: Vec<_> = relabelled
+            .queue
+            .iter()
+            .map(|request| request.resource_type.as_str())
+            .collect();
+        assert_eq!(labels, vec!["Fetch", "XHR"]);
+        assert_eq!(relabelled.updated_at_ms, 20);
     }
 }
