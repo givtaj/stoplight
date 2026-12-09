@@ -129,6 +129,12 @@ function createMockWasm(): StoplightWasmApi {
             updatedAtMs: event.timestampMs,
           };
         }
+        case "setResourceType":
+          return {
+            ...state,
+            queue: state.queue.map((request) => request.networkId === event.networkId ? { ...request, resourceType: event.resourceType } : request),
+            updatedAtMs: event.timestampMs,
+          };
         case "debuggerDetached":
           return {
             ...state,
@@ -1267,7 +1273,7 @@ describe("StoplightController", () => {
     const sessionStorage = createStorage();
     const originalSet = sessionStorage.set;
     sessionStorage.set = async (items) => {
-      if ((items[SESSION_STORAGE_KEY] as SessionState).queue.length) throw new Error("Storage quota exceeded");
+      if ((items[SESSION_STORAGE_KEY] as { holdingRequests: boolean }).holdingRequests) throw new Error("Storage quota exceeded");
       return originalSet(items);
     };
     const errors: string[] = [];
@@ -1344,7 +1350,7 @@ describe("StoplightController", () => {
     const heldWrite = deferred<void>();
     let writingHeld = false;
     storage.set = async (items) => {
-      if ((items[SESSION_STORAGE_KEY] as SessionState).queue.length) {
+      if ((items[SESSION_STORAGE_KEY] as { holdingRequests: boolean }).holdingRequests) {
         writingHeld = true;
         await heldWrite.promise;
       }
@@ -1360,7 +1366,77 @@ describe("StoplightController", () => {
     heldWrite.resolve();
     await Promise.all([pause, detach]);
     expect(JSON.stringify(await storage.get())).not.toContain("synthetic retained body");
-    expect((await storage.get(SESSION_STORAGE_KEY))[SESSION_STORAGE_KEY]).toMatchObject({ debuggerStatus: "detached", queue: [] });
+    expect((await storage.get(SESSION_STORAGE_KEY))[SESSION_STORAGE_KEY]).toMatchObject({ debuggerStatus: "detached", holdingRequests: false });
+  });
+
+  it("keeps captured requests out of session storage and writes only when the summary changes", async () => {
+    const storage = createStorage();
+    const write = vi.spyOn(storage, "set");
+    const controller = makeController({ sessionStorage: storage });
+    await controller.hydrate();
+    await controller.armActiveTab();
+    const writesWhileArmed = write.mock.calls.length;
+    for (const id of ["one", "two", "three", "four"]) {
+      await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", pausedRequest(id, `synthetic captured body ${id}`));
+    }
+    expect(controller.getState().queue).toHaveLength(4);
+    // Only the first held request changes the stored summary.
+    expect(write.mock.calls.length - writesWhileArmed).toBe(1);
+    const stored = (await storage.get(SESSION_STORAGE_KEY))[SESSION_STORAGE_KEY] as Record<string, unknown>;
+    expect(stored).toMatchObject({ debuggerStatus: "attached", tabId: 12, holdingRequests: true });
+    expect(stored).not.toHaveProperty("queue");
+    expect(JSON.stringify(await storage.get())).not.toMatch(/synthetic captured body|\/api\//);
+  });
+
+  it("labels a fetch() call as Fetch although Chrome's Fetch domain reports XHR", async () => {
+    const controller = makeController();
+    await controller.hydrate();
+    await controller.armActiveTab();
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Network.requestWillBeSent", { requestId: "network-fetch", type: "Fetch" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Network.requestWillBeSent", { requestId: "network-xhr", type: "XHR" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("fetch"), resourceType: "XHR" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("xhr"), resourceType: "XHR" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("unknown"), resourceType: "XHR" });
+    expect(controller.getState().queue.map(({ id, resourceType }) => [id, resourceType])).toEqual([
+      ["fetch", "Fetch"], ["xhr", "XHR"], ["unknown", "XHR"],
+    ]);
+  });
+
+  it("relabels a held request as Fetch when Chrome reports the fetch() call after holding it", async () => {
+    const controller = makeController();
+    await controller.hydrate();
+    await controller.armActiveTab();
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("late"), resourceType: "XHR" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Fetch.requestPaused", { ...pausedRequest("xhr"), resourceType: "XHR" });
+    expect(controller.getState().queue.map(({ resourceType }) => resourceType)).toEqual(["XHR", "XHR"]);
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Network.requestWillBeSent", { requestId: "network-late", type: "Fetch" });
+    await controller.handleDebuggerEvent({ tabId: 12 }, "Network.requestWillBeSent", { requestId: "network-xhr", type: "XHR" });
+    expect(controller.getState().queue.map(({ id, resourceType }) => [id, resourceType])).toEqual([["late", "Fetch"], ["xhr", "XHR"]]);
+  });
+
+  it("retries the detach on the next restart when the previous restart could not detach", async () => {
+    const sessionStorage = createStorage({
+      [SESSION_STORAGE_KEY]: { ...EMPTY_SESSION_STATE, queue: undefined, tabId: 12, debuggerStatus: "attached", holdingRequests: true },
+    });
+    debuggerApi.detach.mockRejectedValueOnce(new Error("Transport temporarily unavailable"));
+    const first = makeController({ sessionStorage });
+    await first.hydrate();
+    expect(first.getState().debuggerStatus).toBe("error");
+    expect((await sessionStorage.get(SESSION_STORAGE_KEY))[SESSION_STORAGE_KEY]).toMatchObject({ debuggerStatus: "error", holdingRequests: false });
+    debuggerApi.detach.mockClear();
+    const second = makeController({ sessionStorage });
+    await second.hydrate();
+    expect(debuggerApi.detach).toHaveBeenCalledExactlyOnceWith({ tabId: 12 });
+    expect(second.getState().debuggerStatus).toBe("detached");
+  });
+
+  it("detaches after a restart that interrupted an errored session holding requests", async () => {
+    const controller = makeController({ sessionStorage: createStorage({
+      [SESSION_STORAGE_KEY]: { ...EMPTY_SESSION_STATE, queue: undefined, tabId: 12, debuggerStatus: "error", holdingRequests: true },
+    }) });
+    await controller.hydrate();
+    expect(debuggerApi.detach).toHaveBeenCalledExactlyOnceWith({ tabId: 12 });
+    expect(controller.getState()).toMatchObject({ debuggerStatus: "detached", queue: [] });
   });
 
   it("bounds oversized text previews and disallows replacing their original bodies", async () => {

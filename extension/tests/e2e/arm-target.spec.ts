@@ -62,7 +62,9 @@ test.describe("arming a tab without the tabs or activeTab permission", () => {
         await chrome.storage.session.get(null),
         await chrome.storage.local.get(null),
       ]));
-      expect(stored).toContain("/api/from-credentials-page");
+      expect(stored).toContain('"holdingRequests":true');
+      // The held request itself stays in memory only.
+      expect(stored).not.toContain("/api/from-credentials-page");
       expect(stored).not.toContain("hunter2secret");
       await continueUnchangedFromSidePanel(sidePanel);
       expect((await waitForFixtureRequest(targetPage, held)).ok).toBe(true);

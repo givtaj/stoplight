@@ -184,13 +184,8 @@ test("B6 unavailable streaming capture is visibly inspect-only and forwards orig
       inlinePostDataPresent: false,
       networkIdPresent: true,
     });
-    const capturedBody = await sidePanel.evaluate(async (pathname) => {
-      const state = (await chrome.storage.session.get("stoplight.sessionState"))["stoplight.sessionState"] as {
-        queue: Array<{ url: string; body: { captureStatus?: string; editable: boolean; text: string; reason: string | null } }>;
-      };
-      return state.queue.find((request) => request.url.endsWith(pathname))?.body;
-    }, pathname);
-    expect(capturedBody).toMatchObject({ captureStatus: "unavailable", editable: false, text: "" });
+    // Captured requests are kept in memory only, so the panel is the place to check.
+    await expect(sidePanel.locator("#body-editor")).toHaveValue("");
     await expect(sidePanel.locator("#body-hint")).toContainText(/unavailable/i);
     await expect(sidePanel.locator("#body-editor")).toBeDisabled();
     // Headers stay editable when only the body is inspect-only.
@@ -219,7 +214,6 @@ test("B6 unavailable streaming capture is visibly inspect-only and forwards orig
         extensionPath: harness.extensionPath,
         source: "Real ReadableStream Fetch upload over HTTP/2 TLS; one Network.getRequestPostData failure injected; native pause event and UI/storage unmodified",
         faultEvidence,
-        capturedBody,
         originalBytes: expected.bytes.length,
         receivedBytes: received.bodyBytes.length,
         originalSha256: createHash("sha256").update(Buffer.from(expected.bytes)).digest("hex"),

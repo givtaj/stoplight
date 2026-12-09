@@ -205,6 +205,7 @@ test.describe("Alpha B3 exact request edits", () => {
         });
         await expect(sidePanel.locator(".queue-item strong")).toHaveText("/api/edit-matrix");
         expect(server.requestsSnapshot).toHaveLength(0);
+        await expect(sidePanel.locator(".meta-pill").nth(1)).toHaveText(scenario.transport === "xhr" ? "XHR" : "Fetch");
         await expect(sidePanel.locator("#body-editor")).toHaveValue(scenario.original);
         const headers = await sidePanel.locator("#headers-editor").inputValue();
         await setTextAreaValue(sidePanel, "#headers-editor", headers.replace("x-stoplight-original: before", "x-stoplight-original: after") + "\nx-stoplight-added: synthetic");

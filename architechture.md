@@ -18,7 +18,7 @@ flowchart LR
             Runtime["chrome.runtime\nport messaging"]
             Debugger["chrome.debugger\nCDP Fetch + Network, open page list"]
             Tabs["chrome.tabs\nactive tab id lookup"]
-            SessionStore["chrome.storage.session\nlive session state"]
+            SessionStore["chrome.storage.session\nsession summary"]
             LocalStore["chrome.storage.local\nsaved preferences"]
             SidePanelAPI["chrome.sidePanel\nopen on action click"]
         end
@@ -63,7 +63,7 @@ flowchart LR
   - Wires Chrome debugger events into the controller.
 - `extension/src/background/controller.ts`
   - Owns session lifecycle, queue state, allowlist handling, request pausing, and continue behavior.
-  - Persists live state to `chrome.storage.session` and preferences to `chrome.storage.local`.
+  - Keeps captured requests in memory only. Persists a session summary (status, armed tab, whether requests are held) to `chrome.storage.session` so a restarted worker can detach cleanly, and preferences to `chrome.storage.local`.
 - `crates/core`
   - Owns request normalization, body decoding, diffing, continue-payload building, and session reduction.
 - `crates/wasm`

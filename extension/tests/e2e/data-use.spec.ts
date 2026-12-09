@@ -25,7 +25,7 @@ async function readStorage(panel: Page) {
   }));
 }
 
-test("captured data stays in session storage and an edit reaches the original URL", async ({}, testInfo) => {
+test("captured data stays in memory and an edit reaches the original URL", async ({}, testInfo) => {
   const harness = await launchStoplightHarness(testInfo);
   try {
     const { server, sidePanel, targetPage } = harness;
@@ -43,20 +43,18 @@ test("captured data stays in session storage and an edit reaches the original UR
     await sidePanel.locator("#save-allowlist-button").click();
     const preferences = { [PREFERENCES_STORAGE_KEY]: { allowlistsByOrigin: { [server.origin]: [server.origin] } } };
     await expect.poll(async () => (await readStorage(sidePanel)).local).toEqual(preferences);
+    await expect.poll(async () => (await readStorage(sidePanel)).session[SESSION_STORAGE_KEY]?.holdingRequests).toBe(true);
     const held = await readStorage(sidePanel);
-    expect(held.session[SESSION_STORAGE_KEY].queue).toMatchObject([{
-      url: server.url(path),
-      headers: expect.arrayContaining([{ name: expect.stringMatching(/^x-fixture$/i), value: "fixture-original-header" }]),
-      body: { text: "fixture-original-body" },
-    }]);
-    expect(JSON.stringify(held.session)).not.toContain("fixture-edited-body");
+    // Only a summary is stored: the captured URL, headers and bodies stay in the worker's memory.
+    expect(held.session[SESSION_STORAGE_KEY]).not.toHaveProperty("queue");
+    expect(JSON.stringify(held.session)).not.toMatch(/fixture-(query|original|edited)/);
     expect(held.sync).toEqual({});
     expect(server.requestsSnapshot).toEqual([]);
 
     await continueEditedFromSidePanel(sidePanel);
     expect((await waitForFixtureRequest(targetPage, request)).ok).toBe(true);
     expect(server.requestsSnapshot).toMatchObject([{ method: "POST", path, body: "fixture-edited-body" }]);
-    await expect.poll(async () => (await readStorage(sidePanel)).session[SESSION_STORAGE_KEY].queue).toEqual([]);
+    await expect.poll(async () => (await readStorage(sidePanel)).session[SESSION_STORAGE_KEY]?.holdingRequests).toBe(false);
     const released = await readStorage(sidePanel);
     expect(JSON.stringify(released.session)).not.toMatch(/fixture-(query|original|edited)/);
     expect(released.local).toEqual(preferences);
