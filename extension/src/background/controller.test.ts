@@ -1846,6 +1846,7 @@ describe("StoplightController", () => {
       const { controller, latest } = await armedWithNotices();
       expect(controller.getState().debuggerStatus).toBe("attached");
       expect(latest().unavailable).toEqual(["serviceWorkerBypass", "childFrames"]);
+      expect(latest().serviceWorkerBypassed).toBe(false);
     });
 
     it("holds a frame's request through the frame's own session and drops it when the frame goes away", async () => {
@@ -1860,7 +1861,7 @@ describe("StoplightController", () => {
 
     it("counts an allowlisted request that got a response without ever being held", async () => {
       const { controller, latest } = await armedWithNotices();
-      expect(latest()).toEqual({ unheldCount: 0, lastUnheld: null, unavailable: [] });
+      expect(latest()).toEqual({ unheldCount: 0, serviceWorkerBypassed: true, lastUnheld: null, unavailable: [] });
 
       await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
         requestId: "n1", type: "Fetch", request: { url: "https://example.com/api/save", method: "POST" },
@@ -1962,7 +1963,7 @@ describe("StoplightController", () => {
 
       await controller.detach("detached_from_panel");
       await controller.armActiveTab();
-      expect(latest()).toEqual({ unheldCount: 0, lastUnheld: null, unavailable: [] });
+      expect(latest()).toEqual({ unheldCount: 0, serviceWorkerBypassed: true, lastUnheld: null, unavailable: [] });
     });
   });
 });

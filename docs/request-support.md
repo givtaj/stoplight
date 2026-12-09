@@ -18,7 +18,7 @@ Stoplight uses the declared content type to classify a payload. If the content t
 
 Check **Arm target** and confirm the intended tab is armed. Trigger a fresh action on the page. Stoplight intercepts requests at send time, so earlier traffic and server responses are outside its scope.
 
-Requests from iframes, including frames from other sites, and from dedicated workers are held like the page’s own. While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their requests can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**.
+Requests from iframes, including frames from other sites, and from dedicated workers are held like the page’s own. While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their requests can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. The same applies to API mocks a service worker provides, such as Mock Service Worker, and headers it adds. The panel says “Service workers are skipped until you detach” while this is in effect.
 
 Some traffic is still sent without appearing in the queue, even when the destination is in the allowlist: requests a service worker or shared worker sends on its own, such as background sync, and `navigator.sendBeacon` pings. When Stoplight sees an allowlisted Fetch or XHR call go out without being held, the queue shows a notice with the number of such requests and the last one. The notice also says when Chrome did not let Stoplight bypass the service worker or hold requests from cross-site frames.
 

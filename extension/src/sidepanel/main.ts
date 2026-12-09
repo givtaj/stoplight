@@ -58,7 +58,7 @@ appRoot.innerHTML = `
       <div class="target-actions">
         <button id="arm-button" class="button primary"><span class="arm-icon" aria-hidden="true"></span><span id="arm-button-label">Arm Current Tab</span></button>
       </div>
-      <p id="panel-close-hint" class="hint session-hints" hidden>Closing this panel keeps interception active.</p>
+      <p id="panel-close-hint" class="hint session-hints" hidden>Closing this panel keeps interception active.<span id="service-worker-hint" hidden> Service workers are skipped until you detach.</span></p>
       <div id="banner" class="banner hidden" role="alert"></div>
       <details id="origin-settings" class="disclosure origin-settings">
         <summary>Origin allowlist <span id="allowlist-count" class="origin-count">0 origins</span></summary>
@@ -144,6 +144,7 @@ const refs = {
   exampleConfirm: query<HTMLInputElement>("#example-confirm"),
   exampleReceipt: query<HTMLParagraphElement>("#example-receipt"),
   interceptionNotice: query<HTMLDivElement>("#interception-notice"),
+  serviceWorkerHint: query<HTMLSpanElement>("#service-worker-hint"),
   queueHint: query<HTMLElement>("#queue-hint"),
   payloadField: query<HTMLElement>("#payload-field"),
   tabTitle: query<HTMLElement>("#tab-title"),
@@ -815,6 +816,7 @@ function showBanner(message: string): void {
 /** Says when allowlisted traffic in the armed tab went out without being held. */
 function renderInterceptionNotice(): void {
   const armed = state.debuggerStatus === "attached" || state.debuggerStatus === "arming";
+  refs.serviceWorkerHint.hidden = !(armed && interceptionNotice.serviceWorkerBypassed);
   const lines: string[] = [];
   const { unheldCount, lastUnheld, unavailable } = interceptionNotice;
   if (armed && unheldCount > 0 && lastUnheld) {

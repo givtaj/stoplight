@@ -371,7 +371,10 @@ export class StoplightController {
         await this.safeDetach(targetTabId);
         return;
       }
-      await this.bypassServiceWorker(session);
+      if (await this.bypassServiceWorker(session)) {
+        this.interceptionNotice = { ...this.interceptionNotice, serviceWorkerBypassed: true };
+        this.emitInterceptionNotice();
+      }
       await this.deps.debuggerApi.sendCommand(session, "Fetch.enable", {
         patterns: FETCH_PATTERNS,
       });

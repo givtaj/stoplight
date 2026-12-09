@@ -60,6 +60,7 @@ test.describe("requests outside the top frame's own network path", () => {
       await targetPage.goto(server.url("/service-worker-page.html"));
       await targetPage.evaluate(() => (window as Window & { serviceWorkerReady?: Promise<boolean> }).serviceWorkerReady);
       await arm(targetPage, sidePanel);
+      await expect(sidePanel.locator("#service-worker-hint")).toBeVisible();
 
       server.reset();
       const status = targetPage.evaluate(() => fetch("/api/on-worker-page", { method: "POST", body: "x" }).then((response) => response.status));
@@ -73,6 +74,7 @@ test.describe("requests outside the top frame's own network path", () => {
 
       await dispatchClick(sidePanel, "#detach-button");
       await waitForStatus(sidePanel, "detached");
+      await expect(sidePanel.locator("#service-worker-hint")).toBeHidden();
       await targetPage.evaluate(() => fetch("/api/after-detach", { method: "POST", body: "x" }).then((response) => response.status));
       expect((await server.waitForRequest((request) => request.path === "/api/after-detach")).headers["x-via-service-worker"]).toBe("1");
     } finally {

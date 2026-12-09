@@ -211,6 +211,8 @@ export type UnheldReason = "serviceWorker" | "notIntercepted";
  */
 export interface InterceptionNotice {
   unheldCount: number;
+  /** The armed tab's pages bypass their service worker, so their requests can be held. */
+  serviceWorkerBypassed: boolean;
   lastUnheld: { method: string; url: string; reason: UnheldReason } | null;
   /** Kinds of traffic this Chrome would not let Stoplight hold for the armed tab. */
   unavailable: Array<"serviceWorkerBypass" | "childFrames">;
@@ -218,6 +220,7 @@ export interface InterceptionNotice {
 
 export const EMPTY_INTERCEPTION_NOTICE: InterceptionNotice = {
   unheldCount: 0,
+  serviceWorkerBypassed: false,
   lastUnheld: null,
   unavailable: [],
 };
