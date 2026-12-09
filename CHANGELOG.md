@@ -4,6 +4,11 @@ All notable changes to this project should be recorded in this file.
 
 The format is based on Keep a Changelog, adapted for the current pre-release phase.
 
+## [Unreleased]
+
+- Requests on pages controlled by a service worker, and requests from cross-site iframes, are now held. While a tab is armed its pages bypass their service worker, as DevTools’ **Bypass for network** does. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
+- When an allowlisted Fetch or XHR call goes out without being held, the queue shows a notice with the count and the last request, instead of looking as if nothing happened.
+
 ## [0.1.0-alpha.6] - 2026-12-07
 
 GitHub prerelease. The Chrome Web Store still serves alpha.5 until this version passes Store review. [Release notes](docs/release/release-status.md#v010-alpha6)

@@ -1,6 +1,6 @@
 import "./styles.css";
 
-import { EMPTY_SESSION_STATE, PORT_NAME, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
+import { EMPTY_INTERCEPTION_NOTICE, EMPTY_SESSION_STATE, PORT_NAME, type InterceptionNotice, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
 import { allowlistSiteOrigin, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
 import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
@@ -16,6 +16,8 @@ type DraftState = {
 const CONTINUE_GUARD_MS = 700;
 // A click made while the worker restarts is replayed, unless it has gone stale.
 const QUEUED_COMMAND_TTL_MS = 5_000;
+const MISSING_REQUEST_HELP =
+  "https://github.com/givtaj/stoplight/blob/master/docs/request-support.md#why-is-my-request-missing";
 const LOST_CONTACT_MESSAGE =
   "The side panel lost contact with the background worker. Retrying automatically. Reload the extension if this persists.";
 
@@ -83,6 +85,7 @@ appRoot.innerHTML = `
           <span id="request-phase" class="phase-label">idle</span>
           <span id="phase-detail"></span>
         </div>
+        <div id="interception-notice" class="notice interception-notice" role="status" hidden></div>
         <p id="example-receipt" class="example-receipt" role="status" hidden></p>
         <div id="queue-list" class="queue-list"></div>
         <p id="queue-hint" class="hint queue-hint" hidden>Play All sends originals in order and discards drafts.</p>
@@ -140,6 +143,7 @@ const refs = {
   exampleConfirmLabel: query<HTMLLabelElement>("#example-confirm-label"),
   exampleConfirm: query<HTMLInputElement>("#example-confirm"),
   exampleReceipt: query<HTMLParagraphElement>("#example-receipt"),
+  interceptionNotice: query<HTMLDivElement>("#interception-notice"),
   queueHint: query<HTMLElement>("#queue-hint"),
   payloadField: query<HTMLElement>("#payload-field"),
   tabTitle: query<HTMLElement>("#tab-title"),
@@ -169,6 +173,7 @@ const refs = {
 
 let wasmApi: StoplightWasmApi | null = null;
 let state: SessionState = EMPTY_SESSION_STATE;
+let interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
 let selectedRequestId: string | null = null;
 let confirmableRequestId: string | null = null;
 let expectedReceipt: { requestId: string; tabId: number } | null = null;
@@ -314,6 +319,12 @@ function connectPort(): void {
         return;
       }
 
+      if (event.type === "interception") {
+        interceptionNotice = event.notice;
+        renderInterceptionNotice();
+        return;
+      }
+
       if (event.type === "exampleReceipt") {
         if (expectedReceipt?.requestId === event.requestId && expectedReceipt.tabId === event.tabId) {
           refs.exampleReceipt.textContent = event.title === null
@@ -377,6 +388,7 @@ function render(): void {
     "Click the toolbar action on the page you want to inspect, then arm the tab.";
   refs.pausedCount.textContent = String(state.queue.length);
   renderArmTarget();
+  renderInterceptionNotice();
   const sameTab = state.tabId !== null && state.tabId === state.armTarget.tabId;
   const hasSession = state.tabId !== null && state.debuggerStatus !== "idle" && state.debuggerStatus !== "detached";
   const attachedHere = state.debuggerStatus === "attached" && sameTab;
@@ -798,6 +810,41 @@ function queueCommand(command: PanelCommand, queuedAtMs = performance.now()): vo
 function showBanner(message: string): void {
   errorMessage = message;
   renderBanner();
+}
+
+/** Says when allowlisted traffic in the armed tab went out without being held. */
+function renderInterceptionNotice(): void {
+  const armed = state.debuggerStatus === "attached" || state.debuggerStatus === "arming";
+  const lines: string[] = [];
+  const { unheldCount, lastUnheld, unavailable } = interceptionNotice;
+  if (armed && unheldCount > 0 && lastUnheld) {
+    const what = unheldCount === 1
+      ? "1 request to an allowlisted origin was sent without being held"
+      : `${unheldCount} requests to allowlisted origins were sent without being held`;
+    const why = lastUnheld.reason === "serviceWorker"
+      ? "The page’s service worker answered it."
+      : "Chrome did not offer it for holding.";
+    lines.push(`${what}. Last: ${escapeHtml(lastUnheld.method)} ${escapeHtml(requestPathLabel(lastUnheld.url))}. ${why}`);
+  }
+  if (armed && unavailable.includes("serviceWorkerBypass")) {
+    lines.push("Chrome would not let Stoplight bypass this page’s service worker, so requests it answers are not held.");
+  }
+  if (armed && unavailable.includes("childFrames")) {
+    lines.push("Requests from cross-site frames on this page are not held.");
+  }
+  if (!lines.length) {
+    refs.interceptionNotice.hidden = true;
+    refs.interceptionNotice.replaceChildren();
+    delete refs.interceptionNotice.dataset.html;
+    return;
+  }
+  const html = `${lines.map((line) => `<span>${line}</span>`).join(" ")} <a href="${MISSING_REQUEST_HELP}" target="_blank" rel="noopener noreferrer">Why?</a>`;
+  // Rewriting unchanged text would make a screen reader announce it again.
+  if (refs.interceptionNotice.dataset.html !== html) {
+    refs.interceptionNotice.dataset.html = html;
+    refs.interceptionNotice.innerHTML = html;
+  }
+  refs.interceptionNotice.hidden = false;
 }
 
 function renderBanner(): void {

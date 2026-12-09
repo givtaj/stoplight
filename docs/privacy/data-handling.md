@@ -41,7 +41,7 @@ Chrome clears `storage.session` when the extension is disabled, reloaded or upda
 
 Stoplight does not require its own backend service for v0.1.
 
-The extension works by attaching to the active tab through Chrome's Debugger API and using the DevTools Protocol `Fetch` and `Network` domains to pause matching outgoing requests. It does not proxy traffic through an external server.
+The extension works by attaching to the active tab through Chrome's Debugger API and using the DevTools Protocol `Fetch` and `Network` domains to pause matching outgoing requests. Within the armed tab, it also attaches to frames from other sites and asks the tab’s pages to bypass their service worker, so requests from those frames and requests a worker would have answered can be held too. Chrome ends both when the debugger detaches. It does not proxy traffic through an external server.
 
 During the TestYard Notes walkthrough in version 0.1.0-alpha.5, **Show the saved title from TestYard’s POST reply** is off by default. If you select it on the “Red light” request and choose **Continue Edited**, Stoplight reads the JSON creation response for that POST through Chrome’s debugger. It extracts the saved title for display in the panel. This check uses the website’s existing response and makes no additional network request. Stoplight processes the response in memory and clears the displayed title when you detach or close the panel.
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EMPTY_SESSION_STATE, SESSION_STORAGE_KEY, PREFERENCES_STORAGE_KEY, type ContinueBuildInput, type SessionEvent, type SessionState, type StoplightPreferences } from "../shared/types";
+import { EMPTY_SESSION_STATE, SESSION_STORAGE_KEY, PREFERENCES_STORAGE_KEY, type ContinueBuildInput, type InterceptionNotice, type SessionEvent, type SessionState, type StoplightPreferences } from "../shared/types";
 import { allowlistSiteOrigin, getOrigin, headersToText } from "../shared/utils";
 import type { StoplightWasmApi } from "../shared/wasm";
 import { StoplightController, type ControllerDependencies } from "./controller";
@@ -714,7 +714,7 @@ describe("StoplightController", () => {
 
     expect(debuggerApi.attach).toHaveBeenCalledWith({ tabId: 12 }, "1.3");
     expect(tabsApi.get).toHaveBeenCalledExactlyOnceWith(12);
-    expect(debuggerApi.sendCommand.mock.calls.map(([, method]) => method)).toEqual(["Network.enable", "Fetch.enable"]);
+    expect(debuggerApi.sendCommand.mock.calls.map(([, method]) => method)).toEqual(["Network.enable", "Network.setBypassServiceWorker", "Fetch.enable", "Target.setAutoAttach"]);
     expect(controller.getState()).toMatchObject({
       tabUrl: "https://example.com/dashboard",
       tabTitle: "Dashboard",
@@ -1786,4 +1786,130 @@ describe("StoplightController", () => {
     });
   });
 
+  describe("traffic that bypasses interception", () => {
+    const page = { tabId: 12 };
+    const frame = { tabId: 12, sessionId: "frame-session" };
+
+    async function armedWithNotices() {
+      const controller = makeController();
+      const notices: InterceptionNotice[] = [];
+      controller.subscribe((event) => {
+        if (event.type === "interception") notices.push(event.notice);
+      });
+      await controller.armActiveTab();
+      return { controller, notices, latest: () => notices[notices.length - 1] };
+    }
+
+    it("sets up holding in a cross-site frame before letting it run", async () => {
+      const { controller } = await armedWithNotices();
+      debuggerApi.sendCommand.mockClear();
+      await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+        sessionId: frame.sessionId, targetInfo: { type: "iframe", url: "https://widgets.example.net/" }, waitingForDebugger: true,
+      });
+      expect(debuggerApi.sendCommand.mock.calls.map(([target, method]) => [target, method])).toEqual([
+        [frame, "Network.enable"],
+        [frame, "Network.setBypassServiceWorker"],
+        [frame, "Fetch.enable"],
+        [frame, "Target.setAutoAttach"],
+        [frame, "Runtime.runIfWaitingForDebugger"],
+      ]);
+    });
+
+    it("lets a worker run without setting up holding twice", async () => {
+      const { controller } = await armedWithNotices();
+      debuggerApi.sendCommand.mockClear();
+      await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+        sessionId: "worker-session", targetInfo: { type: "worker" }, waitingForDebugger: true,
+      });
+      expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith(
+        { tabId: 12, sessionId: "worker-session" }, "Runtime.runIfWaitingForDebugger",
+      );
+    });
+
+    it("never leaves a frame paused, and says its requests are not held, when set-up fails", async () => {
+      const { controller, latest } = await armedWithNotices();
+      debuggerApi.sendCommand.mockClear();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
+        if (method === "Fetch.enable") throw new Error("Not allowed");
+      });
+      await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+        sessionId: frame.sessionId, targetInfo: { type: "iframe" }, waitingForDebugger: true,
+      });
+      expect(debuggerApi.sendCommand).toHaveBeenLastCalledWith(frame, "Runtime.runIfWaitingForDebugger");
+      expect(latest().unavailable).toEqual(["childFrames"]);
+    });
+
+    it("says which kinds of traffic Chrome would not let it hold", async () => {
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
+        if (method === "Network.setBypassServiceWorker" || method === "Target.setAutoAttach") throw new Error("Not allowed");
+      });
+      const { controller, latest } = await armedWithNotices();
+      expect(controller.getState().debuggerStatus).toBe("attached");
+      expect(latest().unavailable).toEqual(["serviceWorkerBypass", "childFrames"]);
+    });
+
+    it("holds a frame's request through the frame's own session and drops it when the frame goes away", async () => {
+      const { controller } = await armedWithNotices();
+      await controller.handleDebuggerEvent(frame, "Fetch.requestPaused", pausedRequest("in-frame"));
+      expect(controller.getState().queue.map((request) => request.id)).toEqual(["in-frame"]);
+
+      await controller.handleDebuggerEvent(page, "Target.detachedFromTarget", { sessionId: frame.sessionId });
+      expect(controller.getState().queue).toEqual([]);
+      expect(controller.getState().forwardedRequestCount).toBe(0);
+    });
+
+    it("counts an allowlisted request that got a response without ever being held", async () => {
+      const { controller, latest } = await armedWithNotices();
+      expect(latest()).toEqual({ unheldCount: 0, lastUnheld: null, unavailable: [] });
+
+      await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+        requestId: "n1", type: "Fetch", request: { url: "https://example.com/api/save", method: "POST" },
+      });
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", {
+        requestId: "n1", type: "Fetch", response: { status: 200, fromServiceWorker: true },
+      });
+      expect(latest()).toMatchObject({
+        unheldCount: 1,
+        lastUnheld: { method: "POST", url: "https://example.com/api/save", reason: "serviceWorker" },
+      });
+    });
+
+    it("does not count requests that were held, or that the allowlist leaves alone", async () => {
+      const { controller, notices } = await armedWithNotices();
+      const before = notices.length;
+      const held = pausedRequest("held");
+      await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+        requestId: held.networkId, type: "Fetch", request: { url: held.request.url, method: "POST" },
+      });
+      await controller.handleDebuggerEvent(page, "Fetch.requestPaused", held);
+      await controller.handleCommand({ type: "continueUnchanged", requestId: "held" });
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: held.networkId, type: "Fetch", response: {} });
+
+      await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+        requestId: "other", type: "Fetch", request: { url: "https://analytics.example.org/collect", method: "POST" },
+      });
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: "other", type: "Fetch", response: {} });
+
+      await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+        requestId: "image", type: "Image", request: { url: "https://example.com/logo.png", method: "GET" },
+      });
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: "image", type: "Image", response: {} });
+
+      expect(notices.length).toBe(before);
+    });
+
+    it("starts each session with a clean notice", async () => {
+      const { controller, latest } = await armedWithNotices();
+      await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
+        requestId: "n1", type: "XHR", request: { url: "https://example.com/api/a", method: "GET" },
+      });
+      await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: "n1", type: "XHR", response: {} });
+      expect(latest().unheldCount).toBe(1);
+      expect(latest().lastUnheld?.reason).toBe("notIntercepted");
+
+      await controller.detach("detached_from_panel");
+      await controller.armActiveTab();
+      expect(latest()).toEqual({ unheldCount: 0, lastUnheld: null, unavailable: [] });
+    });
+  });
 });
