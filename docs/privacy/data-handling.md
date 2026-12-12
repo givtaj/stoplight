@@ -9,7 +9,7 @@ Stoplight is designed to keep its data handling local to the browser.
 Stoplight uses and transfers information received from Chrome APIs in accordance with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/policies#user-data), including its [Limited Use requirements](https://developer.chrome.com/docs/webstore/program-policies/limited-use).
 
 - Stoplight uses tab and request data solely to show the target tab and let the user pause, inspect, edit and continue its requests.
-- In version 0.1.0-alpha.5, you can also ask Stoplight to display the title TestYard returns when you save a practice note.
+- Starting with version 0.1.0-alpha.5, you can also ask Stoplight to display the title TestYard returns when you save a practice note.
 - Stoplight does not sell user data or share it with advertisers, data brokers or analytics services. Continuing a request delivers it to the destination the website originally requested.
 - Stoplight does not use or transfer user data for credit scoring, creditworthiness or lending decisions.
 
@@ -41,13 +41,13 @@ Chrome clears `storage.session` when the extension is disabled, reloaded or upda
 
 Stoplight does not require its own backend service for v0.1.
 
-The extension works by attaching to the active tab through Chrome's Debugger API and using the DevTools Protocol `Fetch` and `Network` domains to pause matching outgoing requests. Within the armed tab, it also attaches to frames from other sites and asks the tab’s pages to bypass their service worker, so requests from those frames and requests a worker would have answered can be held too. Chrome ends both when the debugger detaches. It does not proxy traffic through an external server.
+The extension works by attaching to the active tab through Chrome's Debugger API and using the DevTools Protocol `Fetch` and `Network` domains to pause matching outgoing requests. Within the armed tab, it asks the tab’s pages to bypass their service worker. On Chrome 125 or newer it also attaches to frames from other sites in that tab. The same origin allowlist applies to their requests. Chrome ends both when the debugger detaches. It does not proxy traffic through an external server.
 
-During the TestYard Notes walkthrough in version 0.1.0-alpha.5, **Show the saved title from TestYard’s POST reply** is off by default. If you select it on the “Red light” request and choose **Continue Edited**, Stoplight reads the JSON creation response for that POST through Chrome’s debugger. It extracts the saved title for display in the panel. This check uses the website’s existing response and makes no additional network request. Stoplight processes the response in memory and clears the displayed title when you detach or close the panel.
+During the TestYard Notes walkthrough since version 0.1.0-alpha.5, **Show the saved title from TestYard’s POST reply** is off by default. If you select it on the “Red light” request and choose **Continue Edited**, Stoplight reads the JSON creation response for that POST through Chrome’s debugger. It extracts the saved title for display in the panel. This check uses the website’s existing response and makes no additional network request. Stoplight processes the response in memory and clears the displayed title when you detach or close the panel.
 
 Stoplight also reads tab URL and title metadata so the side panel can show the website target before arming and reject known unsupported pages such as `chrome://` URLs or Stoplight's own panel. Stoplight does not request the `tabs` or `activeTab` permission. It reads the URL and title from the list of open pages that Chrome’s Debugger API provides (`chrome.debugger.getTargets()`). Chrome returns that list as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. A user name or password that is part of the URL is removed before the URL is shown or stored. After the requested debugger attachment and before interception is enabled, Stoplight reads the list again and does not arm the tab if its URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
 
-In versions 0.1.0-alpha.4 and 0.1.0-alpha.5, closing the last connected panel ends observation of tab changes for the target selector. An already armed session can still hold requests until the user detaches. The alpha.3 package and public alpha.2 can also refresh the latest target URL and title in session storage when the panel is closed.
+Since version 0.1.0-alpha.4, closing the last connected panel ends observation of tab changes for the target selector. An already armed session can still hold requests until the user detaches. The alpha.3 package and public alpha.2 can also refresh the latest target URL and title in session storage when the panel is closed.
 
 ## Data Sharing
 

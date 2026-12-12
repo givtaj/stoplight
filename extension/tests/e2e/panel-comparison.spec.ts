@@ -1,0 +1,133 @@
+import { expect, test } from "@playwright/test";
+
+import {
+  armCurrentTabFromSidePanel,
+  launchStoplightHarness,
+  setTextAreaValue,
+  startFixtureRequest,
+  waitForFixtureRequest,
+} from "./support";
+
+test("comparing and restoring a body keeps the header edit and other requests separate", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await sidePanel.setViewportSize({ width: 320, height: 709 });
+    await targetPage.bringToFront();
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    server.reset();
+
+    const queue = sidePanel.locator(".queue-item");
+    const body = sidePanel.locator("#body-editor");
+    const headers = sidePanel.locator("#headers-editor");
+    const compare = sidePanel.locator("#compare-button");
+    const original = sidePanel.locator("#original-body");
+    const expectClosed = async () => {
+      await expect(original).toBeHidden();
+      await expect(original).toHaveText("");
+    };
+
+    const firstBody = JSON.stringify({ title: '<b>"Red light"</b>', text: "x".repeat(100) });
+    const first = await startFixtureRequest(targetPage, {
+      url: "/api/first",
+      headers: { "content-type": "application/json", "x-note": "original" },
+      body: firstBody,
+    });
+    await expect(body).toHaveValue(firstBody);
+    const second = await startFixtureRequest(targetPage, { url: "/api/second", body: "second" });
+    await expect(queue).toHaveCount(2);
+
+    const editedHeaders = (await headers.inputValue()).replace("x-note: original", "x-note: edited");
+    await setTextAreaValue(sidePanel, "#headers-editor", editedHeaders);
+    await body.fill('{"title":"Green light"}');
+    await compare.click();
+    await expect(original).toBeVisible();
+    await expect(original).toHaveJSProperty("isContentEditable", false);
+    expect(await original.textContent()).toBe(firstBody);
+    await expect(original.locator("b")).toHaveCount(0);
+    expect(await sidePanel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    await queue.nth(1).click();
+    await expectClosed();
+    await expect(body).toHaveValue("second");
+    await body.fill("second draft");
+    await queue.first().click();
+    await expect(body).toHaveValue('{"title":"Green light"}');
+    await compare.click();
+    await sidePanel.locator("#restore-body-button").click();
+    await expect(body).toHaveValue(firstBody);
+    await expect(headers).toHaveValue(editedHeaders);
+    await server.expectRequestCountToRemain(0);
+
+    await sidePanel.locator("#continue-edited-button").click();
+    expect(await waitForFixtureRequest(targetPage, first)).toMatchObject({ ok: true, status: 200 });
+    await expect(body).toHaveValue("second draft");
+    await expectClosed();
+    await compare.click();
+    await expect(original).toHaveText("second");
+    await server.expectRequestCountToRemain(1);
+    await sidePanel.locator("#continue-unchanged-button").click();
+    expect(await waitForFixtureRequest(targetPage, second)).toMatchObject({ ok: true, status: 200 });
+    await expect(queue).toHaveCount(0);
+    await expectClosed();
+    expect(server.requestsSnapshot).toMatchObject([
+      { path: "/api/first", body: firstBody, headers: { "x-note": "edited" } },
+      { path: "/api/second", body: "second" },
+    ]);
+    expect(server.requestsSnapshot[1].headers).not.toHaveProperty("x-note");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("comparing a short note keeps both continue actions in view in a narrow panel", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await sidePanel.setViewportSize({ width: 360, height: 709 });
+    await targetPage.bringToFront();
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const note = await startFixtureRequest(targetPage, {
+      url: "/api/notes",
+      headers: { "content-type": "application/json" },
+      body: '{"title":"Red light"}',
+    });
+
+    await sidePanel.locator("#body-editor").fill('{"title":"Green light"}');
+    await sidePanel.locator("#compare-button").press("Enter");
+    await expect(sidePanel.locator("#original-body")).toHaveText('{"title":"Red light"}');
+    await expect(sidePanel.locator("#continue-unchanged-button")).toBeInViewport({ ratio: 1 });
+    await expect(sidePanel.locator("#continue-edited-button")).toBeInViewport({ ratio: 1 });
+    await sidePanel.locator("#continue-unchanged-button").press("Enter");
+    expect(await waitForFixtureRequest(targetPage, note)).toMatchObject({ ok: true, status: 200 });
+    expect(server.requestsSnapshot).toMatchObject([{ path: "/api/notes", body: '{"title":"Red light"}' }]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("an invalid header leaves both ways to continue neutral until corrected", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const note = await startFixtureRequest(targetPage, { url: "/api/notes", body: "original" });
+    const body = sidePanel.locator("#body-editor");
+    const headers = sidePanel.locator("#headers-editor");
+    await expect(sidePanel.locator("#continue-unchanged-button")).toHaveClass(/primary/);
+    await body.fill("draft");
+    await sidePanel.locator("#header-settings > summary").click();
+    const before = await headers.inputValue();
+    await headers.fill(before + "\nmissing-colon");
+    await expect(sidePanel.locator(".detail-actions .primary")).toHaveCount(0);
+    await expect(sidePanel.locator("#phase-detail")).toContainText("Review the draft");
+    await expect(body).toHaveValue("draft");
+    await headers.fill(before);
+    await expect(sidePanel.locator("#continue-edited-button")).toHaveClass(/primary/);
+    await sidePanel.locator("#continue-edited-button").click();
+    expect(await waitForFixtureRequest(targetPage, note)).toMatchObject({ ok: true, status: 200 });
+    expect(server.requestsSnapshot).toMatchObject([{ path: "/api/notes", body: "draft" }]);
+  } finally {
+    await harness.close();
+  }
+});

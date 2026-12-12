@@ -27,6 +27,20 @@ if (!root) {
 }
 const appRoot = root;
 
+// All artwork is packaged with the panel. Keep request data out of SVG markup.
+const signal = `
+  <div class="signal" aria-hidden="true">
+    <svg viewBox="0 0 360 96" preserveAspectRatio="none">
+      <g class="inbound">
+        <path d="M0 48H164M0 48Q50 12 95 48T175 48M0 48Q50 84 95 48T175 48"/>
+        <path d="M0 34Q70 76 132 48T170 48M0 62Q70 20 132 48T170 48M0 48Q70 10 165 48M0 48Q70 86 165 48"/>
+        <circle cx="70" cy="48" r="2"/><circle cx="97" cy="36" r="1.5"/><circle cx="55" cy="65" r="1"/>
+      </g>
+      <path class="outbound" d="M196 48H360"/>
+    </svg>
+    <div class="gate"></div>
+  </div>`;
+
 appRoot.innerHTML = `
   <div class="shell">
     <header class="masthead">
@@ -37,15 +51,24 @@ appRoot.innerHTML = `
         </div>
         <div class="session-controls">
           <span id="status-pill" class="status-pill idle" role="status" aria-label="Debugger status">idle</span>
-          <button id="detach-button" class="button secondary">Detach</button>
+          <button id="detach-button" class="button secondary" disabled>Detach</button>
         </div>
       </div>
       <p id="session-exit-hint" class="hint session-exit-hint" hidden></p>
     </header>
 
+    <div class="welcome" hidden>
+      ${signal}
+      <h2>Pause<span>.</span> Edit<span>.</span> Send<span>.</span></h2>
+      <p>Inspect and edit outgoing Fetch and XHR requests from one Chrome tab.</p>
+    </div>
+
     <section class="target-panel" aria-labelledby="target-label">
       <div class="section-top">
-        <h2 id="target-label" class="section-label">Arm target</h2>
+        <h2 id="target-label" class="section-label">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 6.5h1"/></svg>
+          <span>Arm target</span>
+        </h2>
         <span id="arm-target-status" class="target-status none">none</span>
       </div>
       <h3 id="arm-target-title" class="target-title">No target selected</h3>
@@ -58,10 +81,11 @@ appRoot.innerHTML = `
       <div class="target-actions">
         <button id="arm-button" class="button primary"><span class="arm-icon" aria-hidden="true"></span><span id="arm-button-label">Arm Current Tab</span></button>
       </div>
+      <p id="arm-hint" class="hint" hidden>Chrome shows a debugger notice while armed.</p>
       <p id="panel-close-hint" class="hint session-hints" hidden>Closing this panel keeps interception active.<span id="service-worker-hint" hidden> Service workers are skipped until you detach.</span></p>
       <div id="banner" class="banner hidden" role="alert"></div>
       <details id="origin-settings" class="disclosure origin-settings">
-        <summary>Origin allowlist <span id="allowlist-count" class="origin-count">0 origins</span></summary>
+        <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>Origin allowlist <span id="allowlist-count" class="origin-count">0 origins</span></summary>
         <div class="settings-fields">
           <label for="allowlist-input">Allowed origins</label>
           <textarea id="allowlist-input" aria-describedby="allowlist-help" rows="2" spellcheck="false"></textarea>
@@ -76,14 +100,18 @@ appRoot.innerHTML = `
       <section class="panel queue-panel" aria-labelledby="queue-heading">
         <div class="panel-head">
           <div class="heading-group">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5-9 5ZM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>
             <h2 id="queue-heading">Queue</h2>
             <span id="paused-count" class="count">0</span>
           </div>
           <button id="play-all-button" class="button batch" aria-describedby="queue-hint">Play All Originals</button>
         </div>
         <div class="phase">
-          <span id="request-phase" class="phase-label">idle</span>
-          <span id="phase-detail"></span>
+          ${signal}
+          <div class="phase-copy">
+            <span id="request-phase" class="phase-label" role="status">idle</span>
+            <span id="phase-detail"></span>
+          </div>
         </div>
         <div id="interception-notice" class="notice interception-notice" hidden></div>
         <p id="example-receipt" class="example-receipt" role="status" hidden></p>
@@ -99,13 +127,26 @@ appRoot.innerHTML = `
         <p id="preflight-hint" class="notice" hidden></p>
         <div class="editors">
           <div id="payload-field">
-            <label class="editor-caption" for="body-editor">Body payload</label>
-            <textarea id="body-editor" aria-describedby="body-hint" rows="3" spellcheck="false"></textarea>
+            <div class="editor-bar">
+              <label class="editor-caption" for="body-editor">Body payload</label>
+              <button id="compare-button" class="text-button" aria-expanded="false" aria-controls="comparison">Compare</button>
+              <button id="restore-body-button" class="text-button" aria-label="Restore original body" disabled>Restore</button>
+            </div>
+            <div class="body-pair">
+              <div id="comparison" hidden>
+                <span class="version-label">Original</span>
+                <pre id="original-body" tabindex="0" aria-label="Original body"></pre>
+              </div>
+              <div>
+                <span class="version-label">Draft</span>
+                <textarea id="body-editor" aria-describedby="body-hint" rows="4" autocomplete="off" spellcheck="false"></textarea>
+              </div>
+            </div>
           </div>
           <p id="body-hint" class="hint"></p>
           <details id="header-settings" class="disclosure header-settings">
             <summary>Raw headers</summary>
-            <textarea id="headers-editor" aria-label="Raw headers" rows="4" spellcheck="false"></textarea>
+            <textarea id="headers-editor" aria-label="Raw headers" rows="4" autocomplete="off" spellcheck="false"></textarea>
           </details>
           <p id="diff-summary" class="diff-summary">No request selected.</p>
           <label id="example-confirm-label" class="example-confirm" hidden>
@@ -131,6 +172,14 @@ appRoot.innerHTML = `
 `;
 
 const refs = {
+  shell: query<HTMLElement>(".shell"),
+  welcome: query<HTMLElement>(".welcome"),
+  targetLabel: query<HTMLSpanElement>("#target-label span"),
+  armHint: query<HTMLParagraphElement>("#arm-hint"),
+  compareButton: query<HTMLButtonElement>("#compare-button"),
+  comparison: query<HTMLElement>("#comparison"),
+  originalBody: query<HTMLElement>("#original-body"),
+  restoreBodyButton: query<HTMLButtonElement>("#restore-body-button"),
   armButton: query<HTMLButtonElement>("#arm-button"),
   armButtonLabel: query<HTMLSpanElement>("#arm-button-label"),
   detachButton: query<HTMLButtonElement>("#detach-button"),
@@ -176,6 +225,7 @@ let wasmApi: StoplightWasmApi | null = null;
 let state: SessionState = EMPTY_SESSION_STATE;
 let interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
 let selectedRequestId: string | null = null;
+let comparisonId: string | null = null;
 let confirmableRequestId: string | null = null;
 let expectedReceipt: { requestId: string; tabId: number } | null = null;
 const drafts = new Map<string, DraftState>();
@@ -277,15 +327,44 @@ refs.headersEditor.addEventListener("input", () => {
   renderRequestPhase();
 });
 
+// Comparison is local to the selected request. Never insert captured text as HTML.
+function showComparison(request: RequestRecord | null): void {
+  comparisonId = request?.id ?? null;
+  refs.comparison.hidden = !request;
+  refs.compareButton.setAttribute("aria-expanded", String(Boolean(request)));
+  refs.compareButton.textContent = request ? "Hide original" : "Compare";
+  refs.originalBody.textContent = request?.body.text ?? "";
+  refs.originalBody.scrollTop = 0;
+}
+
+refs.compareButton.addEventListener("click", () => {
+  const request = getSelectedRequest();
+  if (request && canEditBody(request)) {
+    showComparison(comparisonId === request.id ? null : request);
+  }
+});
+
+refs.restoreBodyButton.addEventListener("click", () => {
+  const request = getSelectedRequest();
+  if (!request || !canEditBody(request)) return;
+
+  // Restore only the payload. Header edits belong to the same draft.
+  refs.bodyEditor.value = request.body.text;
+  updateBodyDraft(request);
+  refs.bodyEditor.focus();
+});
+
 refs.bodyEditor.addEventListener("input", () => {
   const request = getSelectedRequest();
-  if (!request) {
-    return;
-  }
+  if (request) updateBodyDraft(request);
+});
+
+function updateBodyDraft(request: RequestRecord): void {
   ensureDraft(request).bodyText = refs.bodyEditor.value;
   renderDiff(request);
   renderRequestPhase();
-});
+}
+
 window.addEventListener("focus", () => send({ type: "requestState" }));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
@@ -394,6 +473,10 @@ function render(): void {
   const hasSession = state.tabId !== null && state.debuggerStatus !== "idle" && state.debuggerStatus !== "detached";
   const attachedHere = state.debuggerStatus === "attached" && sameTab;
   const switching = hasSession && !sameTab && state.armTarget.status === "ready";
+  refs.welcome.hidden = state.debuggerStatus !== "idle" || state.armTarget.status !== "ready";
+  refs.armHint.hidden = hasSession || state.armTarget.status !== "ready";
+  refs.targetLabel.textContent = attachedHere ? "Session tab" : "Arm target";
+  refs.shell.classList.toggle("armed-here", attachedHere);
   refs.sessionContext.hidden = state.tabId === null || (sameTab && state.tabUrl === state.armTarget.tabUrl);
   refs.armButtonLabel.textContent = attachedHere ? "Armed" : switching ? "Switch to this tab" : "Arm Current Tab";
   refs.armButton.classList.toggle("primary", !attachedHere);
@@ -444,12 +527,15 @@ function render(): void {
                 <strong>${escapeHtml(requestPathLabel(request.url))}</strong>
                 <span class="queue-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
               </span>
-              <span class="kind${preflight ? " preflight" : ""}">${preflight ? "CORS preflight" : escapeHtml(kind)}</span>
+              <span class="queue-format">
+                <span class="kind${preflight ? " preflight" : ""}">${preflight ? "CORS preflight" : escapeHtml(kind)}</span>
+                <span class="transport">${escapeHtml(request.resourceType)}</span>
+              </span>
             </button>
           `;
         })
         .join("")
-    : `<div class="empty-state"><span class="empty-glyph" aria-hidden="true"></span><span>No paused requests</span></div>`;
+    : "";
   if (focusedId) {
     refs.queueList.querySelector<HTMLButtonElement>(`[data-request-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
   }
@@ -478,13 +564,17 @@ function setExitDescription(button: HTMLButtonElement, showWarning: boolean): vo
 
 function renderRequestPhase(): void {
   const phase = requestPhaseView();
-  refs.requestPhase.textContent = phase.label;
+  refs.shell.dataset.phase = state.queue.length && state.debuggerStatus === "attached" ? "held" : state.requestPhase;
+  if (refs.requestPhase.textContent !== phase.label) refs.requestPhase.textContent = phase.label;
   refs.requestPhase.className = `phase-label phase-${phase.tone}`;
   refs.phaseDetail.textContent = phase.detail;
 }
 
 function renderDetail(): void {
   const request = getSelectedRequest();
+  if (comparisonId !== null && (!request || comparisonId !== request.id || !canEditBody(request))) {
+    showComparison(null);
+  }
   const exampleId = request && isExampleNote(state.tabUrl, request) ? request.id : null;
   if (exampleId !== confirmableRequestId) {
     refs.exampleConfirm.checked = false;
@@ -527,6 +617,8 @@ function renderDetail(): void {
   `;
   refs.payloadField.hidden = !bodyEditable && !body.text && (unavailable || Boolean(preflightMethod));
   refs.headersEditor.disabled = !headersEditable;
+  refs.compareButton.hidden = !bodyEditable;
+  refs.restoreBodyButton.hidden = !bodyEditable;
   refs.bodyEditor.disabled = !bodyEditable;
   refs.headersEditor.value = draft.headerText;
   refs.bodyEditor.value = draft.bodyText;
@@ -545,8 +637,6 @@ function renderDetail(): void {
   }
   refs.bodyHint.hidden = bodyEditable || (refs.payloadField.hidden && !unavailable);
   refs.continueUnchangedButton.disabled = false;
-  refs.continueUnchangedButton.classList.toggle("primary", !bodyEditable);
-  refs.continueUnchangedButton.classList.toggle("secondary", bodyEditable);
 
   renderDiff(request);
 }
@@ -588,7 +678,15 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
+  refs.restoreBodyButton.disabled = !canEditBody(request)
+    || normalizeNewlines(request.body.text) === refs.bodyEditor.value;
   refs.continueEditedButton.disabled = !canContinueEdited(request);
+  const highlightEdit = Boolean(diff?.hasChanges) && !refs.continueEditedButton.disabled;
+  const highlightOriginal = diff !== null && !diff.hasChanges;
+  refs.continueEditedButton.classList.toggle("primary", highlightEdit);
+  refs.continueEditedButton.classList.toggle("secondary", !highlightEdit);
+  refs.continueUnchangedButton.classList.toggle("primary", highlightOriginal);
+  refs.continueUnchangedButton.classList.toggle("secondary", !highlightOriginal);
   if (!wasmApi) {
     refs.diffSummary.textContent = "WASM core is still loading.";
     return;
@@ -642,26 +740,30 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
 
   const selectedRequest = getSelectedRequest();
   if (selectedRequest) {
-    const path = requestPathLabel(selectedRequest.url).split("?", 1)[0];
-    const requestLabel = `${selectedRequest.method} ${path}`;
     const diff = computeDraftDiff(selectedRequest);
+    if (!diff) {
+      return { label: "held", detail: "Review the draft before sending.", tone: "warn" };
+    }
     if (isExampleNote(state.tabUrl, selectedRequest)) {
-      return diff?.hasChanges
+      return diff.hasChanges
         ? { label: "edited, held", detail: "Select Show the saved title, then choose Continue Edited to see TestYard’s reply here.", tone: "warn" }
         : { label: "held", detail: "Change the title from Red light to Green light in Body payload below.", tone: "warn" };
     }
-    if (diff?.hasChanges) {
+    if (diff.hasChanges) {
       return {
         label: "edited, held",
-        detail: `${requestLabel} is still held. Choose Continue Edited to send your draft.`,
+        detail: "The original is still held.",
         tone: "warn",
       };
     }
+    if (canEditBody(selectedRequest) && selectedRequest.body.kind !== "empty") {
+      return { label: "held", detail: "Edit the payload or send it unchanged.", tone: "warn" };
+    }
+    const path = requestPathLabel(selectedRequest.url).split("?", 1)[0];
+    const label = path.length <= 48 ? `${selectedRequest.method} ${path}` : "This request";
     return {
       label: "held",
-      detail: diff
-        ? `${requestLabel} is held. Choose Continue Unchanged to send it as-is.`
-        : `${requestLabel} is held. Review the draft before sending.`,
+      detail: `${label} is held. Choose Continue Unchanged to send it as-is.`,
       tone: "warn",
     };
   }
@@ -685,14 +787,14 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     case "waiting":
       return {
         label: "waiting",
-        detail: "Use the armed page to trigger a Fetch or XHR, such as saving a note. If the API uses another origin, add it to the Origin allowlist first.",
+        detail: "Trigger a Fetch or XHR in the armed tab. If your API uses another origin, add it to the allowlist.",
         tone: "ok",
       };
     case "forwarded":
       return {
         label: "forwarded",
         detail:
-          "Sent to the network. This does not prove remote receipt.",
+          "Chrome accepted the continue command. This does not prove remote receipt.",
         tone: "ok",
       };
     case "detached":
@@ -718,7 +820,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
       return {
         label: "idle",
         detail: state.armTarget.status === "ready"
-          ? "Review the shown website target, then arm Stoplight."
+          ? "Matching requests will appear here."
           : state.armTarget.reason ?? "No supported website target is selected.",
         tone: state.armTarget.status === "ready" ? "ok" : "muted",
       };

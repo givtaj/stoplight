@@ -28,7 +28,8 @@ The side panel shows the armed tab, the allowlist of origins that are eligible f
 - Inspect the raw request metadata in a persistent side panel.
 - Edit headers and textual bodies for supported request types.
 - Continue one request or drain the queue with one action.
-- Persist the current session state and per-origin allowlist locally in the browser.
+- Compare the original body with your draft and restore it without losing header edits.
+- Keep captured requests in memory and save the session summary and origin preferences locally.
 
 ## Permission Explanation
 
@@ -40,9 +41,9 @@ Stoplight uses the Chrome Debugger API to attach to the explicitly armed tab and
 
 That permission is required because MV3 extensions cannot rely on blocking `webRequest` for this use case. The debugger permission lets Stoplight pause request-stage network traffic, inspect it, and continue it after edits are applied.
 
-Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Within that tab it also attaches to frames from other sites, so their requests can be held, and asks the tab’s pages to bypass their service worker until the session ends. Chrome returns the list of open pages as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
+Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Within that tab it asks pages to bypass their service worker until the session ends. On Chrome 125 or newer it can also hold requests from cross-site frames. Chrome returns the list of open pages as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
 
-In alpha.5, selecting **Show the saved title from TestYard’s POST reply** during the Notes example allows Stoplight to read that creation response through the debugger. It displays the returned title in the panel for that session. [Alpha.5 data handling](../privacy/data-handling.md#network-behavior)
+Starting with alpha.5, selecting **Show the saved title from TestYard’s POST reply** during the Notes example allows Stoplight to read that creation response through the debugger. It displays the returned title in the panel for that session. [Data handling](../privacy/data-handling.md#network-behavior)
 
 ### `sidePanel`
 
@@ -50,7 +51,7 @@ Required to present the paused-request queue and request editor in a persistent 
 
 ### `storage`
 
-Required to persist the current session state and lightweight per-origin preferences across service-worker restarts.
+Saves a short session summary and per-origin preferences. Captured requests and drafts stay in memory.
 
 ## Screenshot upload order
 

@@ -1,10 +1,16 @@
 # Stoplight releases
 
+## v0.1.0-alpha.7
+
+**v0.1.0-alpha.7 · 12 December 2026.** The redesigned panel keeps **Detach** pinned while you work. Choose **Compare** to check your draft against the captured body. **Restore** resets the body and keeps any header edits. **Continue Unchanged** sends the entire original request. **Forwarded** means Chrome accepted the command. Check the app or server for delivery.
+
+Captured requests stay in memory. An armed tab bypasses its service worker until you detach. Chrome 125 or newer can also hold requests from cross-site frames. Earlier versions show a coverage notice. The three extension permissions are unchanged. [Request support](../request-support.md) · [Data handling](../privacy/data-handling.md) · [Release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.7)
+
 ## v0.1.0-alpha.6
 
 **v0.1.0-alpha.6 · 7 December 2026.** **Continue Edited** now replaces only what you changed, so a header edit leaves the body bytes exactly as Chrome holds them. Requests without a body are editable, requests the page cancels leave the queue, and the allowlist is saved for the site the panel names. Stoplight requests three permissions instead of five. [Changelog](../../CHANGELOG.md)
 
-This version is published as a GitHub prerelease with the ZIP built from the tagged source, its checksums and its build and package receipts. The Chrome Web Store still serves alpha.5 until alpha.6 passes Store review. [Release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.6)
+This version is published as a GitHub prerelease with the ZIP built from the tagged source, its checksums and its build and package receipts. The Chrome Web Store also published alpha.6. [Release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.6)
 
 The fixes came out of a code review of the alpha.6 candidate that reproduced each fault in a real browser against a local server. Before the two fix branches were merged, their combined source passed 106 unit tests and 73 browser cases on Chromium 145 on macOS. On Chrome 158 on Linux the bug-fix branch passed 68 of 69 browser cases and the permissions branch 49 of 50. The one failing case on Chrome 158 is the extension-reload case in `alpha-lifecycle.spec.ts`. It fails the same way without these changes and is not yet explained. These checks used unpacked builds. The docked side panel was not automated.
 
