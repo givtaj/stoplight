@@ -1,5 +1,7 @@
 # Stoplight — Chrome request editor
 
+[Website](https://stoplight.givtaj.workers.dev/) · [Case study](https://givtaj.github.io/projects/stoplight/)
+
 Pause an outgoing Fetch or XHR request in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request.
 
 **[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Release notes](docs/release/release-status.md)

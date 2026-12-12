@@ -42,6 +42,14 @@ async function exercise(browser, phone) {
   assert.match(await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'), /connect-src 'none'/);
   assert.equal(await page.locator('a.store').count(), 2);
   for (const link of await page.locator('a.store').all()) assert.equal(await link.getAttribute('href'), store);
+  for (const [name, href] of [
+    ['Aidin Givtaj', 'https://givtaj.github.io/'],
+    ['Case study', 'https://givtaj.github.io/projects/stoplight/']
+  ]) {
+    const link = page.locator('footer').getByRole('link', { name, exact: true });
+    assert.ok(await link.isVisible(), name + ' must be visible in the footer');
+    assert.equal(await link.getAttribute('href'), href);
+  }
   const missing = await page.locator('a[href^="#"]').evaluateAll(links =>
     links.filter(a => !document.getElementById(a.hash.slice(1))).map(a => a.hash));
   assert.deepEqual(missing, []);
