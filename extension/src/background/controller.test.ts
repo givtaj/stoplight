@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EMPTY_SESSION_STATE, SESSION_STORAGE_KEY, PREFERENCES_STORAGE_KEY, type ContinueBuildInput, type InterceptionNotice, type SessionEvent, type SessionState, type StoplightPreferences } from "../shared/types";
 import { allowlistSiteOrigin, getOrigin, headersToText } from "../shared/utils";
@@ -244,6 +244,7 @@ describe("StoplightController", () => {
   };
 
   beforeEach(() => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 Chrome/145.0.0.0 Safari/537.36" });
     tabsApi.get.mockReset();
     tabsApi.get.mockResolvedValue({ id: 12, url: "https://example.com/dashboard", title: "Dashboard" });
     tabsApi.watchActiveTab.mockReset();
@@ -262,6 +263,10 @@ describe("StoplightController", () => {
         title: "Dashboard",
       },
     ]);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   function makeController(overrides: Partial<ControllerDependencies> = {}) {
@@ -1876,8 +1881,34 @@ describe("StoplightController", () => {
       return { controller, notices, latest: () => notices[notices.length - 1] };
     }
 
-    it("sets up holding in a cross-site frame before letting it run", async () => {
+    it.each(["Chrome/118.0.0.0", "Chrome/124.0.0.0", "unknown"])(
+      "keeps the tab working without pausing child targets on %s",
+      async (userAgent) => {
+        vi.stubGlobal("navigator", { userAgent });
+        const { controller, latest } = await armedWithNotices();
+        expect(latest().unavailable).toEqual(["childFrames"]);
+        expect(controller.getState().debuggerStatus).toBe("attached");
+        expect(debuggerApi.sendCommand.mock.calls.map(([, method]) => method)).toEqual([
+          "Network.enable", "Network.setBypassServiceWorker", "Fetch.enable",
+        ]);
+
+        debuggerApi.sendCommand.mockClear();
+        await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+          sessionId: frame.sessionId, targetInfo: { type: "iframe" },
+        });
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+        await controller.handleDebuggerEvent(page, "Fetch.requestPaused", pausedRequest("main"));
+        await controller.continueRequest("main");
+        expect(debuggerApi.sendCommand).toHaveBeenCalledWith(page, "Fetch.continueRequest", { requestId: "main" });
+      },
+    );
+
+    it("sets up holding in a cross-site frame before letting it run on Chrome 125", async () => {
+      vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 Chrome/125.0.0.0 Safari/537.36" });
       const { controller } = await armedWithNotices();
+      expect(debuggerApi.sendCommand).toHaveBeenCalledWith(page, "Target.setAutoAttach", {
+        autoAttach: true, waitForDebuggerOnStart: true, flatten: true,
+      });
       debuggerApi.sendCommand.mockClear();
       await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
         sessionId: frame.sessionId, targetInfo: { type: "iframe", url: "https://widgets.example.net/" }, waitingForDebugger: true,

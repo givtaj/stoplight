@@ -49,6 +49,13 @@ const MAX_TRACKED_REQUESTS = 2_000;
 // set up interception in them, so their first request cannot slip past.
 const AUTO_ATTACH_PARAMS = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
 
+// Only Chrome 125+ can address a child session through chrome.debugger.
+// Check the extension worker's own browser before asking Chrome to pause children.
+function supportsChildSessions(): boolean {
+  const match = /\b(?:Chrome|Chromium|HeadlessChrome)\/(\d+)\./u.exec(globalThis.navigator?.userAgent ?? "");
+  return match !== null && Number(match[1]) >= 125;
+}
+
 interface AttachedToTargetEvent {
   sessionId: string;
   targetInfo: { type: string; url?: string };
@@ -162,6 +169,7 @@ export class StoplightController {
   // Traffic is only watched there, so the moment before Fetch.enable is not
   // reported as a request Chrome would not hold.
   private readonly holdingSessions = new Set<string>();
+  private readonly childSessionsSupported = supportsChildSessions();
   // Child sessions that have ended. A pause from one still being captured is dropped.
   private readonly endedSessions = new Set<string>();
 
@@ -1041,6 +1049,10 @@ export class StoplightController {
 
   /** Cross-site frames run in their own process, with their own Fetch domain. */
   private async autoAttachChildren(session: DebuggerTarget): Promise<void> {
+    if (!this.childSessionsSupported) {
+      this.markUnavailable("childFrames");
+      return;
+    }
     try {
       await this.deps.debuggerApi.sendCommand(session, "Target.setAutoAttach", AUTO_ATTACH_PARAMS);
     } catch {
@@ -1049,7 +1061,7 @@ export class StoplightController {
   }
 
   private async onChildAttached(source: chrome.debugger.Debuggee, event: AttachedToTargetEvent): Promise<void> {
-    if (typeof event?.sessionId !== "string") {
+    if (!this.childSessionsSupported || typeof event?.sessionId !== "string") {
       return;
     }
     const child: DebuggerTarget = { tabId: source.tabId ?? 0, sessionId: event.sessionId };

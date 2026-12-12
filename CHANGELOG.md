@@ -6,14 +6,19 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 
 ## [Unreleased]
 
+## [0.1.0-alpha.7] - 2026-12-12
+
+- The side panel gives a held request more space and shows when Chrome has accepted it for forwarding. Both Continue actions stay visible when comparing a short note in a narrow panel.
+- **Compare** shows the original body alongside the draft. **Restore** puts the original body back and keeps header edits. Each queued request has its own draft.
+
 - Captured requests are no longer written to `chrome.storage.session`. Their URLs, headers and bodies stay in memory, and storage keeps only a short session summary that changes when the session status does. Large or many held requests no longer fail with "Session storage quota bytes exceeded" or slow the queue down.
 - Requests made with `fetch()` are labelled **Fetch** in the queue. Chrome's interception reports them as XHR, so Stoplight now takes the type from Chrome's network log when it has it.
-- Requests on pages controlled by a service worker, and requests from cross-site iframes, are now held. While a tab is armed its pages bypass their service worker, as DevTools’ **Bypass for network** does. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
+- Requests on pages controlled by a service worker, and requests from cross-site iframes on Chrome 125 or newer, are now held. While a tab is armed its pages bypass their service worker, as DevTools’ **Bypass for network** does. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - When an allowlisted Fetch or XHR call goes out without being held, the queue shows a notice with the count and the last request, instead of looking as if nothing happened.
 
 ## [0.1.0-alpha.6] - 2026-12-07
 
-GitHub prerelease. The Chrome Web Store still serves alpha.5 until this version passes Store review. [Release notes](docs/release/release-status.md#v010-alpha6)
+Published on GitHub and the Chrome Web Store. [Release notes](docs/release/release-status.md#v010-alpha6)
 
 - **Continue Edited** replaces only what you changed. Headers and body bytes you left alone go out exactly as Chrome holds them, so a header edit no longer rewrites a CRLF, binary or multipart body, and no longer adds `Content-Length: 0` to a `GET`.
 - Requests without a body are editable. Headers stay editable when the body is inspect-only. A body that is not valid UTF-8 is labelled binary and continues unchanged.

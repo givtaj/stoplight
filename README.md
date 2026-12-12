@@ -2,7 +2,7 @@
 
 Pause an outgoing Fetch or XHR request in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request.
 
-**[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Alpha.5 release notes](docs/release/release-status.md#chrome-web-store-alpha5)
+**[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Release notes](docs/release/release-status.md)
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/screenshots/alpha.4/readme-demo-mobile.png">
@@ -18,7 +18,7 @@ Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Deb
 1. Open [TestYard Notes](https://testyard.onrender.com/practice/notes) and choose **Quick login (demo account)** if prompted.
 2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows TestYard, then choose **Arm Current Tab**.
 3. Enter `Red light` in the website’s **Title** field and choose **Add note**. Stoplight holds the outgoing `POST /api/notes`.
-4. With the POST selected, change only its JSON `title` to `Green light`. In alpha.5, you can select **Show the saved title from TestYard’s POST reply** to see what the server returns. Choose **Continue Edited**.
+4. With the POST selected, change only its JSON `title` to `Green light`. You can select **Show the saved title from TestYard’s POST reply** to see what the server returns. Choose **Continue Edited**.
 5. TestYard now asks for its list with `GET /api/notes`. Stoplight selects that GET if it is next in the queue. Choose **Continue Unchanged** for the GET so the page can display the saved **Green light** note.
 6. Choose **Detach** beside the debugger status and reload TestYard. The saved title still reads **Green light**. [Earlier alpha.4 Store-installed walkthrough](docs/release/release-status.md#first-chrome-web-store-release)
 
@@ -26,16 +26,16 @@ To see both sides of an edit on your own machine, run the [local order demo](dem
 
 ## Install the Developer Alpha
 
-The alpha.4 GitHub prerelease includes the ZIP uploaded to the Chrome Web Store. Use it for an unpacked installation with manual updates.
+Use the GitHub prerelease for an unpacked installation with manual updates.
 
-1. Download `stoplight-v0.1.0-alpha.4.zip` and `SHA256SUMS` from the [alpha.4 release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.4). The GitHub source archives are for building, not installing.
+1. Download `stoplight-v0.1.0-alpha.7.zip` and `SHA256SUMS` from the [alpha.7 release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.7). The GitHub source archives are for building, not installing.
 2. On macOS, run `shasum -a 256 -c SHA256SUMS` in the download directory and require an `OK` result before loading the extension.
 3. Extract the ZIP into a permanent folder. No Rust, Node.js or npm is needed for this installation.
 4. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked**.
 5. Select the extracted folder containing `manifest.json`. Keep that folder in place while the extension is installed.
-6. Confirm Stoplight displays `0.1.0-alpha.4` (numeric manifest version `0.1.0.4`). Pin Stoplight in Chrome's Extensions menu for easy access.
+6. Confirm Stoplight displays `0.1.0-alpha.7` (numeric manifest version `0.1.0.7`). Pin Stoplight in Chrome's Extensions menu for easy access.
 
-Chrome 118 is the API minimum. The [store-installed test](docs/release/release-status.md#first-chrome-web-store-release) records the Chrome version and operating system used for alpha.4. To reproduce the earlier alpha.2 tests, follow the same install steps with the [alpha.2 ZIP and checksum](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.2).
+Chrome 118 is the minimum. Holding requests from cross-site frames requires Chrome 125 or newer. The [store-installed test](docs/release/release-status.md#first-chrome-web-store-release) records the Chrome version and operating system used for alpha.4. To reproduce the earlier alpha.2 tests, follow the same install steps with the [alpha.2 ZIP and checksum](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.2).
 
 ## Build Prerequisites
 
@@ -78,7 +78,7 @@ The release workflow treats both `extension/src/generated/stoplight_wasm/` and `
 4. Click Arm Current Tab.
 5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch/XHR request from the page.
 6. Select a request to inspect headers and body.
-7. Edit the request if needed.
+7. Edit the request if needed. Choose **Compare** to check the original body against your draft. **Restore** resets the body and keeps your header edits.
 8. Use **Continue Unchanged**, **Continue Edited**, or **Play All Originals**.
 9. Detach when you are done.
 
@@ -105,7 +105,7 @@ If no request appears, confirm that the intended tab is armed, the actual API or
 
 ## Unpacked Alpha Updates, Recovery and Removal
 
-To move from alpha.1 to alpha.2, verify the new ZIP and extract it into a separate folder. Detach Stoplight, disable the old entry at `chrome://extensions`, and remove it. Fully quit and reopen Chrome with the same profile, then choose **Load unpacked** to install the new folder. Removing the old entry clears its preferences. Check the displayed version and re-enter any API origins you need before intercepting traffic again.
+To update an unpacked installation, verify the new ZIP and extract it into a separate folder. Detach Stoplight, disable the old entry at `chrome://extensions`, and remove it. Fully quit and reopen Chrome with the same profile, then choose **Load unpacked** to install the new folder. Removing the old entry clears its preferences. Check the displayed version and re-enter any API origins you need before intercepting traffic again.
 
 If Chrome reports “Debugger is not attached” after replacement, wait ten seconds, choose **Detach**, then **Arm Current Tab**. [Verified recovery](docs/release/alpha.2-verification.md#manual-replacement) To return to alpha.1, use the same clean-install steps with the verified [alpha.1 ZIP](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.1). Disabling clears session data and retains origin preferences. Removing the extension clears its browser-local stored data. See [privacy and retention](docs/privacy/data-handling.md).
 
@@ -122,7 +122,7 @@ Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stopli
 - Request editing is outgoing-only.
 - Responses are not editable.
 - Multipart bodies, bodies declared with nontext content types, bodies that are not valid UTF-8 and bodies Chrome cannot show in full are inspect-only: the body continues unchanged, and the request’s headers can still be edited. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
-- While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their Fetch and XHR calls can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. Requests from cross-site iframes in the armed tab are held too.
+- While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their Fetch and XHR calls can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. On Chrome 125 or newer, Stoplight can also hold requests from cross-site frames in the armed tab.
 - Requests a service worker or shared worker sends on its own, and `navigator.sendBeacon` pings, are not held. When an allowlisted Fetch or XHR call goes out without being held, the panel says so and names the last one. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - A header edit does not survive a 307 or 308 redirect. Chrome sends the redirected request with the page’s original headers. [What happens to held requests?](docs/request-support.md#what-happens-to-held-requests)
 - Static assets are auto-continued and are not part of the paused queue in v0.1.
