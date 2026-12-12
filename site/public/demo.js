@@ -1,58 +1,84 @@
 (() => {
-  const panel = document.querySelector('[data-inspector]');
-  if (!panel) return;
-
+  const panel = document.querySelector('#demo');
   const get = name => panel.querySelector('[data-' + name + ']');
-  const actions = get('actions');
-  const title = get('title');
-  const stateText = get('state-text');
-  const edit = get('edit');
-  const send = get('continue');
-  const reset = get('reset');
-  const result = get('result');
-  const announcement = get('announcement');
+  const input = panel.querySelector('input');
+  const original = 'Red light';
+  const example = 'Green light';
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let delivery;
 
-  let edited = false;
-  let continued = false;
-  const sampleTitle = () => edited ? 'Green light' : 'Red light';
-
-  function showHeldRequest() {
-    title.textContent = JSON.stringify(sampleTitle());
-    edit.textContent = edited ? 'Restore red title' : 'Use green title';
-    send.textContent = edited ? 'Continue edited' : 'Continue unchanged';
+  function updateDraft() {
+    get('draft').textContent = JSON.stringify(input.value);
+    const changed = input.value !== original;
+    get('preset').textContent = changed ? 'Restore original' : 'Use Green light';
+    get('edited').disabled = !changed || !input.value.trim();
   }
 
-  edit.addEventListener('click', () => {
-    if (continued) return;
-    edited = !edited;
-    showHeldRequest();
-    announcement.textContent = 'Request still held. Sample title is now ' + sampleTitle() + '.';
-  });
+  function reset(event) {
+    clearTimeout(delivery);
+    panel.dataset.phase = 'held';
+    delete panel.dataset.version;
+    input.value = example;
+    updateDraft();
+    get('state').textContent = 'Held';
+    get('result').textContent = 'Waiting…';
+    get('controls').hidden = false;
+    get('summary').hidden = true;
+    get('receipt').textContent = '';
+    get('announcement').textContent = 'Request held again. Red light is the original. Green light is the editable draft.';
+    // A replay tap should leave the diagram visible above the phone keyboard.
+    if (event.detail && matchMedia('(pointer: coarse)').matches) {
+      get('reset').focus({ preventScroll: true });
+    } else {
+      input.focus({ preventScroll: true });
+      input.select();
+    }
+    panel.dispatchEvent(new Event('signal'));
+  }
 
-  send.addEventListener('click', () => {
-    if (continued) return;
-    continued = true;
-    panel.classList.add('rq-continued');
-    stateText.textContent = 'Continued';
-    actions.hidden = true;
-    reset.hidden = false;
-    result.textContent = JSON.stringify({ title: sampleTitle() });
-    get('receipt-heading').focus({ preventScroll: true });
-    announcement.textContent = 'Request continued. The simulated app received the title ' + sampleTitle() + '.';
-  });
+  function send(version) {
+    if (panel.dataset.phase !== 'held') return;
+    const edited = version === 'edited';
+    const title = edited ? input.value : original;
+    const choice = edited ? 'edited' : 'unchanged';
+    const duration = reduced.matches ? 0 : 850;
 
-  reset.addEventListener('click', () => {
-    continued = false;
-    edited = false;
-    showHeldRequest();
-    panel.classList.remove('rq-continued');
-    stateText.textContent = 'Held';
-    result.textContent = 'Waiting for you to continue.';
-    actions.hidden = false;
-    reset.hidden = true;
-    edit.focus({ preventScroll: true });
-    announcement.textContent = 'Demo reset. One sample request with the title Red light is held.';
-  });
+    panel.dataset.version = version;
+    panel.dataset.phase = 'sending';
+    get('controls').hidden = true;
+    get('summary').hidden = false;
+    get('replay').hidden = true;
+    get('state').textContent = 'Sending';
+    get('receipt').textContent = 'Sending ' + choice + ' · “' + title + '”';
+    get('receipt').focus({ preventScroll: true });
+    get('result').textContent = 'Incoming…';
+    panel.dispatchEvent(new CustomEvent('signal', { detail: duration }));
 
-  actions.hidden = false;
+    function arrive() {
+      panel.dataset.phase = 'received';
+      get('state').textContent = 'Sent';
+      get('result').textContent = title;
+      get('receipt').textContent = 'Sent ' + choice + ' · The app received “' + title + '”';
+      get('announcement').textContent = get('receipt').textContent;
+      get('replay').hidden = false;
+      panel.dispatchEvent(new Event('signal'));
+    }
+    if (duration) delivery = setTimeout(arrive, duration);
+    else arrive();
+  }
+
+  input.addEventListener('input', updateDraft);
+  get('preset').addEventListener('click', () => {
+    input.value = input.value === original ? example : original;
+    updateDraft();
+    get('announcement').textContent = 'Draft title set to ' + input.value + '. Request still held.';
+  });
+  get('original').addEventListener('click', () => send('original'));
+  get('edited').addEventListener('click', () => send('edited'));
+  get('reset').addEventListener('click', reset);
+  get('replay').addEventListener('click', reset);
+  input.value = example;
+  updateDraft();
+  get('reset').hidden = false;
+  get('controls').hidden = false;
 })();
