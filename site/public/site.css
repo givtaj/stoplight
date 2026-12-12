@@ -112,6 +112,9 @@ figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-conten
 [data-copy-address] { margin-top: .75rem; width: min(100%, 22rem); padding: .6rem; border: 1px solid var(--rule); border-radius: .6rem; }
 .footer-row { padding-block: 2rem; flex-wrap: wrap; }
 .footer-row .brand { font-size: 1.22rem; }
+.byline { color: var(--muted); font-size: .88rem; }
+.byline a { display: inline-block; padding-block: .4rem; color: var(--green); }
+.byline a:hover { text-decoration: underline; text-underline-offset: .25em; }
 .footer-row nav { flex-wrap: wrap; gap: 0 1.4rem; }
 .footer-row nav a { font-size: .88rem; }
 
