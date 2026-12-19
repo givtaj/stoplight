@@ -8,6 +8,8 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 
 ## [0.1.0-alpha.7] - 2026-12-12
 
+Published on GitHub and the Chrome Web Store. [Release notes](docs/release/release-status.md#v010-alpha7)
+
 - The side panel gives a held request more space and shows when Chrome has accepted it for forwarding. Both Continue actions stay visible when comparing a short note in a narrow panel.
 - **Compare** shows the original body alongside the draft. **Restore** puts the original body back and keeps header edits. Each queued request has its own draft.
 
