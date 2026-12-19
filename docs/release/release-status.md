@@ -4,7 +4,7 @@
 
 **v0.1.0-alpha.7 · 12 December 2026.** The redesigned panel keeps **Detach** pinned while you work. Choose **Compare** to check your draft against the captured body. **Restore** resets the body and keeps any header edits. **Continue Unchanged** sends the entire original request. **Forwarded** means Chrome accepted the command. Check the app or server for delivery.
 
-Captured requests stay in memory. An armed tab bypasses its service worker until you detach. Chrome 125 or newer can also hold requests from cross-site frames. Earlier versions show a coverage notice. The three extension permissions are unchanged. [Request support](../request-support.md) · [Data handling](../privacy/data-handling.md) · [Release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.7)
+Captured requests stay in memory. An armed tab bypasses its service worker until you detach. Chrome 125 or newer can also hold requests from cross-site frames. Earlier versions show a coverage notice. The three extension permissions are unchanged. The Chrome Web Store published alpha.7 on 13 December. [Request support](../request-support.md) · [Data handling](../privacy/data-handling.md) · [Release assets](https://github.com/givtaj/stoplight/releases/tag/v0.1.0-alpha.7)
 
 ## v0.1.0-alpha.6
 
