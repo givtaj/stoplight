@@ -114,6 +114,16 @@ export function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/gu, "\n");
 }
 
+/** Spreads JSON that arrives on one line over several, so edits do not wrap. Anything else comes back as it was. */
+export function formatJsonBody(text: string): string {
+  if (!/^\s*[{[]/u.test(text) || /[\r\n]/u.test(text.trim())) return text;
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
 /** Gives an edited draft back the CRLF line breaks of an original that used only CRLF. */
 export function restoreOriginalNewlines(draft: string, original: string): string {
   const usesOnlyCrlf = original.includes("\r\n") && !/\r(?!\n)|(?<!\r)\n/u.test(original);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_SESSION_STATE, type SessionState } from "./types";
 import {
   allowlistSiteOrigin,
+  formatJsonBody,
   httpOrigin,
   normalizeNewlines,
   normalizeOrigins,
@@ -57,6 +58,14 @@ describe("shared utils", () => {
     expect(restoreOriginalNewlines("a\r\nb", "a\r\nb\r\n")).toBe("a\r\nb");
     for (const original of ["a\nb", "a\r\nb\nc", "a\rb\r\nc", "no line breaks"]) {
       expect(restoreOriginalNewlines("x\ny", original)).toBe("x\ny");
+    }
+  });
+
+  it("puts one-line JSON on separate lines and leaves other text alone", () => {
+    expect(formatJsonBody('{"a":1,"b":{"c":[1,2]}}')).toBe('{\n  "a": 1,\n  "b": {\n    "c": [\n      1,\n      2\n    ]\n  }\n}');
+    expect(formatJsonBody('{\n  "a": 1\n}')).toBe('{\n  "a": 1\n}');
+    for (const text of ["", "plain text", '{"a":', "42", '"str"', "a=1&b=2"]) {
+      expect(formatJsonBody(text)).toBe(text);
     }
   });
 
