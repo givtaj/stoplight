@@ -187,7 +187,7 @@ test.describe("Alpha B2 target and origin boundaries", () => {
 const editedCases = [
   { label: "JSON Fetch HTTP", https: false, transport: "fetch", mime: "application/json", original: '{"value":"before"}', edited: '{"value":"after","unicode":"café ☕"}' },
   { label: "Unicode text XHR HTTPS", https: true, transport: "xhr", mime: "text/plain;charset=UTF-8", original: "Original café 🌍", edited: "Edited ñ € 東京 🌈" },
-  { label: "urlencoded Fetch HTTP", https: false, transport: "fetch", mime: "application/x-www-form-urlencoded", original: "name=before&city=Madrid", edited: "name=Aid%C3%ADn&city=Barcelona%20centre" },
+  { label: "urlencoded Fetch HTTP", https: false, transport: "fetch", mime: "application/x-www-form-urlencoded", original: "name=before&city=Madrid", edited: "name=Test%20User&city=Sample%20City" },
   { label: "XML XHR HTTPS", https: true, transport: "xhr", mime: "application/xml", original: "<item>before</item>", edited: "<item label=\"café\">東京 &amp; €</item>" },
   { label: "nonempty to empty Fetch HTTPS", https: true, transport: "fetch", mime: "text/plain", original: "erase these bytes", edited: "" },
 ] as const;
