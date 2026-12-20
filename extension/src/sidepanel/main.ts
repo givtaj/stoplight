@@ -333,7 +333,7 @@ function showComparison(request: RequestRecord | null): void {
   refs.comparison.hidden = !request;
   refs.compareButton.setAttribute("aria-expanded", String(Boolean(request)));
   refs.compareButton.textContent = request ? "Hide original" : "Compare";
-  refs.originalBody.textContent = request ? formatJsonBody(request.body) : "";
+  refs.originalBody.textContent = request?.body.text ?? "";
   refs.originalBody.scrollTop = 0;
 }
 

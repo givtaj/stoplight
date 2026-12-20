@@ -44,7 +44,7 @@ test("comparing and restoring a body keeps the header edit and other requests se
     await compare.click();
     await expect(original).toBeVisible();
     await expect(original).toHaveJSProperty("isContentEditable", false);
-    expect(await original.textContent()).toBe(spreadJson(firstBody));
+    expect(await original.textContent()).toBe(firstBody);
     await expect(original.locator("b")).toHaveCount(0);
     expect(await sidePanel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
@@ -96,7 +96,7 @@ test("comparing a short note keeps both continue actions in view in a narrow pan
 
     await sidePanel.locator("#body-editor").fill('{"title":"Green light"}');
     await sidePanel.locator("#compare-button").press("Enter");
-    await expect(sidePanel.locator("#original-body")).toHaveText(spreadJson('{"title":"Red light"}'));
+    await expect(sidePanel.locator("#original-body")).toHaveText('{"title":"Red light"}');
     await expect(sidePanel.locator("#continue-unchanged-button")).toBeInViewport({ ratio: 1 });
     await expect(sidePanel.locator("#continue-edited-button")).toBeInViewport({ ratio: 1 });
     await sidePanel.locator("#continue-unchanged-button").press("Enter");
