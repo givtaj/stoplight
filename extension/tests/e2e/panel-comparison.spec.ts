@@ -4,6 +4,7 @@ import {
   armCurrentTabFromSidePanel,
   launchStoplightHarness,
   setTextAreaValue,
+  spreadJson,
   startFixtureRequest,
   waitForFixtureRequest,
 } from "./support";
@@ -33,7 +34,7 @@ test("comparing and restoring a body keeps the header edit and other requests se
       headers: { "content-type": "application/json", "x-note": "original" },
       body: firstBody,
     });
-    await expect(body).toHaveValue(firstBody);
+    await expect(body).toHaveValue(spreadJson(firstBody));
     const second = await startFixtureRequest(targetPage, { url: "/api/second", body: "second" });
     await expect(queue).toHaveCount(2);
 
@@ -55,7 +56,7 @@ test("comparing and restoring a body keeps the header edit and other requests se
     await expect(body).toHaveValue('{"title":"Green light"}');
     await compare.click();
     await sidePanel.locator("#restore-body-button").click();
-    await expect(body).toHaveValue(firstBody);
+    await expect(body).toHaveValue(spreadJson(firstBody));
     await expect(headers).toHaveValue(editedHeaders);
     await server.expectRequestCountToRemain(0);
 

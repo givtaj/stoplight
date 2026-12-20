@@ -1,4 +1,4 @@
-import type { HeaderDraft, SessionState } from "./types";
+import type { EditableBody, HeaderDraft, SessionState } from "./types";
 
 export function parseHeaderText(raw: string): HeaderDraft[] {
   if (raw.replace(/\r\n/gu, "\n").includes("\r")) {
@@ -112,6 +112,21 @@ export function allowlistSiteOrigin(state: SessionState): string | null {
 /** A textarea reports every line break as LF, whatever the original text used. */
 export function normalizeNewlines(text: string): string {
   return text.replace(/\r\n?/gu, "\n");
+}
+
+/**
+ * Spreads a compact one-line JSON body over several lines, so each field gets its own line.
+ * It does so only when parsing and re-serializing gives back the exact text, so
+ * no value, key or escape can change. Anything else comes back as it was.
+ */
+export function formatJsonBody({ kind, text }: Pick<EditableBody, "kind" | "text">): string {
+  if (kind !== "json") return text;
+  try {
+    const value: unknown = JSON.parse(text);
+    return JSON.stringify(value) === text ? JSON.stringify(value, null, 2) : text;
+  } catch {
+    return text;
+  }
 }
 
 /** Gives an edited draft back the CRLF line breaks of an original that used only CRLF. */

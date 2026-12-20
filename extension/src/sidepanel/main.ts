@@ -1,7 +1,7 @@
 import "./styles.css";
 
 import { EMPTY_INTERCEPTION_NOTICE, EMPTY_SESSION_STATE, PORT_NAME, type InterceptionNotice, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
-import { allowlistSiteOrigin, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
+import { allowlistSiteOrigin, formatJsonBody, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
 import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
@@ -349,7 +349,7 @@ refs.restoreBodyButton.addEventListener("click", () => {
   if (!request || !canEditBody(request)) return;
 
   // Restore only the payload. Header edits belong to the same draft.
-  refs.bodyEditor.value = request.body.text;
+  refs.bodyEditor.value = formatJsonBody(request.body);
   updateBodyDraft(request);
   refs.bodyEditor.focus();
 });
@@ -679,7 +679,7 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
   refs.restoreBodyButton.disabled = !canEditBody(request)
-    || normalizeNewlines(request.body.text) === refs.bodyEditor.value;
+    || normalizeNewlines(formatJsonBody(request.body)) === refs.bodyEditor.value;
   refs.continueEditedButton.disabled = !canContinueEdited(request);
   const highlightEdit = Boolean(diff?.hasChanges) && !refs.continueEditedButton.disabled;
   const highlightOriginal = diff !== null && !diff.hasChanges;
@@ -709,7 +709,7 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
       // The body editor reports every line break as LF, so compare on those terms.
       originalBody: {
         ...request.body,
-        text: normalizeNewlines(request.body.text),
+        text: normalizeNewlines(formatJsonBody(request.body)),
       },
       editedBody: {
         ...request.body,
@@ -875,7 +875,7 @@ function ensureDraft(request: RequestRecord): DraftState {
 
   const draft: DraftState = {
     headerText: request.headerText,
-    bodyText: request.body.text,
+    bodyText: formatJsonBody(request.body),
   };
   drafts.set(request.id, draft);
   return draft;

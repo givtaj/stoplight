@@ -7,6 +7,7 @@ import {
   dispatchClick,
   launchStoplightHarness,
   setTextAreaValue,
+  spreadJson,
   startFixtureRequest,
   waitForFixtureRequest,
   type CapturedRequest,
@@ -383,7 +384,7 @@ test.describe("requests reach the server as the user left them", () => {
         await expect(sidePanel.locator(".queue-item .kind")).toHaveText(entry.kind);
         const editor = sidePanel.locator("#body-editor");
         await expect(editor).toBeEnabled();
-        await expect(editor).toHaveValue(entry.body);
+        await expect(editor).toHaveValue(entry.kind === "json" ? spreadJson(entry.body) : entry.body);
         const edited = entry.body.replace(entry.from, entry.to);
         expect(edited).not.toBe(entry.body);
         await setTextAreaValue(sidePanel, "#body-editor", edited);

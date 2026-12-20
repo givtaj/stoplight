@@ -1542,6 +1542,25 @@ describe("StoplightController", () => {
       expect(controller.getState().forwardedRequestCount).toBe(1);
     });
 
+    it("sends Chrome's own body bytes when the panel only spread one-line JSON over several lines", async () => {
+      const original = '{"title":"Red light","tags":[1,2]}';
+      const shown = '{\n  "title": "Red light",\n  "tags": [\n    1,\n    2\n  ]\n}';
+      const { controller } = await armed();
+      for (const id of ["untouched", "headers-only"]) {
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody(id, { postData: original, postDataEntries: byteEntries(original) }));
+      }
+      const [held] = controller.getState().queue;
+      await controller.handleCommand({ type: "continueRequest", requestId: "untouched", headerText: held.headerText, bodyText: shown });
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "headers-only",
+        headerText: held.headerText.replace("x-token: original", "x-token: edited"), bodyText: shown,
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([
+        { requestId: "untouched" },
+        { requestId: "headers-only", headers: [{ name: "content-type", value: "application/json" }, { name: "x-token", value: "edited" }] },
+      ]);
+    });
+
     it("sends an edited body with its original CRLF line breaks and leaves the headers alone", async () => {
       const { controller } = await armed();
       await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("crlf", "line1\r\nline2\r\n"));

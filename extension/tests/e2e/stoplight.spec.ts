@@ -8,6 +8,7 @@ import {
   launchStoplightHarness,
   playAllFromSidePanel,
   setTextAreaValue,
+  spreadJson,
   startFixtureRequest,
   TestServer,
   waitForFixtureRequest,
@@ -161,7 +162,7 @@ test.describe("Stoplight extension release flows", () => {
       const queue = sidePanel.locator(".queue-item");
       const body = sidePanel.locator("#body-editor");
       await expect(queue).toHaveCount(1);
-      await expect(body).toHaveValue(original);
+      await expect(body).toHaveValue(spreadJson(original));
       await body.fill(edited);
       await expect(sidePanel.locator("#request-phase")).toHaveText("edited, held");
       const heldId = (await queue.getAttribute("data-request-id")) ?? "";
@@ -297,7 +298,7 @@ test.describe("Stoplight extension release flows", () => {
       await expect(queueItem).toContainText("POST");
       await expect(queueItem).not.toContainText("CORS preflight");
       await expect(detail).not.toContainText("CORS preflight");
-      await expect(sidePanel.locator("#body-editor")).toHaveValue(original);
+      await expect(sidePanel.locator("#body-editor")).toHaveValue(spreadJson(original));
       expect(api.requestsSnapshot).toHaveLength(0);
       await continueEditedFromSidePanel(sidePanel, { bodyText: edited });
       expect(await waitForFixtureRequest(targetPage, key)).toMatchObject({ ok: true, status: 200 });

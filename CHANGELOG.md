@@ -6,6 +6,8 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 
 ## [Unreleased]
 
+- A JSON body that arrives on one line is spread over several lines in the draft and after **Restore**, so each field gets its own line. **Compare** shows the original as it arrived. Stoplight spreads only a compact body it labels JSON, and only when no value, key or escape would change. A body you leave alone still goes out exactly as Chrome holds it.
+
 ## [0.1.0-alpha.7] - 2026-12-12
 
 Published on GitHub and the Chrome Web Store. [Release notes](docs/release/release-status.md#v010-alpha7)

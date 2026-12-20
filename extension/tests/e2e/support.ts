@@ -438,6 +438,11 @@ export async function waitForFixtureRequest(page: Page, key: string): Promise<Fi
   }, key);
 }
 
+/** The panel shows a compact one-line JSON body spread over several lines. */
+export function spreadJson(text: string): string {
+  return JSON.stringify(JSON.parse(text), null, 2);
+}
+
 export async function dispatchClick(page: Page, selector: string): Promise<void> {
   await page.evaluate((sel) => {
     const element = document.querySelector(sel);
