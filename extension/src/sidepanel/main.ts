@@ -333,7 +333,7 @@ function showComparison(request: RequestRecord | null): void {
   refs.comparison.hidden = !request;
   refs.compareButton.setAttribute("aria-expanded", String(Boolean(request)));
   refs.compareButton.textContent = request ? "Hide original" : "Compare";
-  refs.originalBody.textContent = formatJsonBody(request?.body.text ?? "");
+  refs.originalBody.textContent = request ? formatJsonBody(request.body) : "";
   refs.originalBody.scrollTop = 0;
 }
 
@@ -349,7 +349,7 @@ refs.restoreBodyButton.addEventListener("click", () => {
   if (!request || !canEditBody(request)) return;
 
   // Restore only the payload. Header edits belong to the same draft.
-  refs.bodyEditor.value = formatJsonBody(request.body.text);
+  refs.bodyEditor.value = formatJsonBody(request.body);
   updateBodyDraft(request);
   refs.bodyEditor.focus();
 });
@@ -679,7 +679,7 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
   refs.restoreBodyButton.disabled = !canEditBody(request)
-    || normalizeNewlines(formatJsonBody(request.body.text)) === refs.bodyEditor.value;
+    || normalizeNewlines(formatJsonBody(request.body)) === refs.bodyEditor.value;
   refs.continueEditedButton.disabled = !canContinueEdited(request);
   const highlightEdit = Boolean(diff?.hasChanges) && !refs.continueEditedButton.disabled;
   const highlightOriginal = diff !== null && !diff.hasChanges;
@@ -709,7 +709,7 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
       // The body editor reports every line break as LF, so compare on those terms.
       originalBody: {
         ...request.body,
-        text: normalizeNewlines(formatJsonBody(request.body.text)),
+        text: normalizeNewlines(formatJsonBody(request.body)),
       },
       editedBody: {
         ...request.body,
@@ -875,7 +875,7 @@ function ensureDraft(request: RequestRecord): DraftState {
 
   const draft: DraftState = {
     headerText: request.headerText,
-    bodyText: formatJsonBody(request.body.text),
+    bodyText: formatJsonBody(request.body),
   };
   drafts.set(request.id, draft);
   return draft;

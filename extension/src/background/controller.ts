@@ -16,6 +16,7 @@ import {
 } from "../shared/types";
 import {
   allowlistSiteOrigin,
+  formatJsonBody,
   getOrigin,
   headersToText,
   httpOrigin,
@@ -710,10 +711,13 @@ export class StoplightController {
           editedHeaders = parsed;
         }
       }
-      // The body editor reports every line break as LF, so a draft that differs
-      // from the original only by CRLF versus LF has not been edited.
-      const bodyEdited = bodyText !== undefined
-        && normalizeNewlines(bodyText) !== normalizeNewlines(request.body.text);
+      // The body editor reports every line break as LF and shows one-line JSON
+      // spread over several lines. A draft that differs from the original only in
+      // those ways has not been edited, so Chrome's own bytes go out.
+      const draftBody = bodyText === undefined ? undefined : normalizeNewlines(bodyText);
+      const bodyEdited = draftBody !== undefined
+        && draftBody !== normalizeNewlines(request.body.text)
+        && draftBody !== formatJsonBody(request.body);
       if (bodyEdited && !request.body.editable) {
         this.emitError("This body is inspect-only and can only be sent unchanged. Header edits are still sent.");
         return "failed";

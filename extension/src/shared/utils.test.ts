@@ -62,10 +62,33 @@ describe("shared utils", () => {
   });
 
   it("puts one-line JSON on separate lines and leaves other text alone", () => {
-    expect(formatJsonBody('{"a":1,"b":{"c":[1,2]}}')).toBe('{\n  "a": 1,\n  "b": {\n    "c": [\n      1,\n      2\n    ]\n  }\n}');
-    expect(formatJsonBody('{\n  "a": 1\n}')).toBe('{\n  "a": 1\n}');
-    for (const text of ["", "plain text", '{"a":', "42", '"str"', "a=1&b=2"]) {
-      expect(formatJsonBody(text)).toBe(text);
+    const json = (text: string) => ({ kind: "json" as const, text });
+    expect(formatJsonBody(json('{"a":1,"b":{"c":[1,2]}}'))).toBe('{\n  "a": 1,\n  "b": {\n    "c": [\n      1,\n      2\n    ]\n  }\n}');
+    for (const text of ["", "plain text", '{"a":', "42", '"str"', "a=1&b=2", '{\n  "a": 1\n}']) {
+      expect(formatJsonBody(json(text))).toBe(text);
+    }
+  });
+
+  it("formats JSON only when no value, key order or spacing would change", () => {
+    for (const text of [
+      '{"price":1.10}',
+      '{"id":9007199254740993}',
+      '{"a":1,"a":2}',
+      '{"n":1e3}',
+      '{"n":-0}',
+      '{"b":1,"1":2}',
+      '{"s":"\\u00e9\\/"}',
+      '{"a": 1}',
+      '{"a":1}\n',
+      '{"a":1}\r\n',
+    ]) {
+      expect(formatJsonBody({ kind: "json", text })).toBe(text);
+    }
+  });
+
+  it("leaves a body alone when its content type is not JSON", () => {
+    for (const kind of ["text", "formUrlEncoded", "xml", "unknown"] as const) {
+      expect(formatJsonBody({ kind, text: '{"a":1}' })).toBe('{"a":1}');
     }
   });
 

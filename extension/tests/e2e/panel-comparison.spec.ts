@@ -4,6 +4,7 @@ import {
   armCurrentTabFromSidePanel,
   launchStoplightHarness,
   setTextAreaValue,
+  spreadJson,
   startFixtureRequest,
   waitForFixtureRequest,
 } from "./support";
@@ -33,7 +34,7 @@ test("comparing and restoring a body keeps the header edit and other requests se
       headers: { "content-type": "application/json", "x-note": "original" },
       body: firstBody,
     });
-    await expect(body).toHaveValue(firstBody);
+    await expect(body).toHaveValue(spreadJson(firstBody));
     const second = await startFixtureRequest(targetPage, { url: "/api/second", body: "second" });
     await expect(queue).toHaveCount(2);
 
@@ -43,7 +44,7 @@ test("comparing and restoring a body keeps the header edit and other requests se
     await compare.click();
     await expect(original).toBeVisible();
     await expect(original).toHaveJSProperty("isContentEditable", false);
-    expect(await original.textContent()).toBe(firstBody);
+    expect(await original.textContent()).toBe(spreadJson(firstBody));
     await expect(original.locator("b")).toHaveCount(0);
     expect(await sidePanel.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
@@ -55,7 +56,7 @@ test("comparing and restoring a body keeps the header edit and other requests se
     await expect(body).toHaveValue('{"title":"Green light"}');
     await compare.click();
     await sidePanel.locator("#restore-body-button").click();
-    await expect(body).toHaveValue(firstBody);
+    await expect(body).toHaveValue(spreadJson(firstBody));
     await expect(headers).toHaveValue(editedHeaders);
     await server.expectRequestCountToRemain(0);
 
@@ -95,7 +96,7 @@ test("comparing a short note keeps both continue actions in view in a narrow pan
 
     await sidePanel.locator("#body-editor").fill('{"title":"Green light"}');
     await sidePanel.locator("#compare-button").press("Enter");
-    await expect(sidePanel.locator("#original-body")).toHaveText('{"title":"Red light"}');
+    await expect(sidePanel.locator("#original-body")).toHaveText(spreadJson('{"title":"Red light"}'));
     await expect(sidePanel.locator("#continue-unchanged-button")).toBeInViewport({ ratio: 1 });
     await expect(sidePanel.locator("#continue-edited-button")).toBeInViewport({ ratio: 1 });
     await sidePanel.locator("#continue-unchanged-button").press("Enter");
