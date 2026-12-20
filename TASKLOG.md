@@ -37,7 +37,7 @@ Lightweight implementation tracker for the work defined in [PLAN.md](./PLAN.md).
 - [x] Side panel now shows an explicit arm target, rejects Stoplight/internal pages before debugger attach, and requires the shown target ID when arming.
 - [x] Request phase labels now distinguish waiting, held, edited-held, forwarded, detached, and error states without claiming durable receipt.
 - [x] Browser E2E coverage now proves edited request forwarding, detach clearing a held request, FIFO Play All, and arming the shown website target while the extension panel has focus.
-- [x] A local demo server and defense deck are available under `demo/` and `outputs/` for reviewer walkthroughs.
+- [x] A local demo server is available under `demo/` for reviewer walkthroughs. The earlier defense deck was removed from the repository.
 
 ## In Progress
 
