@@ -522,6 +522,8 @@ export class StoplightController {
     const paused = params as PausedRequestEvent;
     const session = this.toSession(source);
     // A redirect keeps the network id, so the method tells its GET from the POST before it.
+    // Known limit: one pause marks the whole redirect chain. If the method stays the same
+    // (a 307, for example) or reads are held too, an unheld request in it can go unreported.
     if (paused.networkId && this.watchedRequests.get(networkKey(session, paused.networkId))?.method === paused.request.method) {
       this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
     } else if (paused.networkId && this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
@@ -1543,7 +1545,10 @@ export class StoplightController {
     }
   }
 
-  /** Applies the change only once it is saved. One write at a time, so none saves over another. */
+  /**
+   * Saves one write at a time, so none saves over another. A change passed in applies
+   * only once it is saved. updateAllowlist does not pass its change, which applies at once.
+   */
   private async persistPreferences(change: Partial<StoplightPreferences> = {}): Promise<void> {
     const write = this.preferencesWrite.catch(() => undefined).then(async () => {
       const preferences = { ...this.preferences, ...change };

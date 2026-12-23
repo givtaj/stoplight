@@ -798,7 +798,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     case "waiting":
       return {
         label: "waiting",
-        detail: "Trigger a Fetch or XHR in the armed tab. Reads (GET, HEAD) go through unless Also hold reads is on. If your API uses another origin, add it to the allowlist.",
+        detail: "Trigger a Fetch or XHR in the armed tab. Reads (GET, HEAD) go through unless Also hold reads is on, but a CORS preflight is always held. If your API uses another origin, add it to the allowlist.",
         tone: "ok",
       };
     case "forwarded":

@@ -18,7 +18,7 @@ Stoplight is designed for hands-on API debugging rather than automated rewriting
 - outgoing request editing only
 - no response editing
 - no saved presets or rewrite rules
-- requests a service worker sends on its own are not held, and the panel says when an allowlisted request that Stoplight would hold went out without being held
+- requests a service worker sends on its own are not held, and the panel says when an allowlisted request that Stoplight would hold went out without being held, except after some redirects
 
 The side panel shows the armed tab, the allowlist of origins that are eligible for interception, the Also hold reads (GET, HEAD) setting, the paused queue, and a per-request editor for headers and body text. Reads to those origins are held only while that setting is on. When you choose Play All, requests are released in the order they arrived.
 
