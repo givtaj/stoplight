@@ -20,7 +20,7 @@ These commitments also apply to information derived from tab or request data.
 Stoplight stores the following browser-local data:
 
 - A summary of the armed tab session: its status, the armed tab and whether requests are held. The queue of paused requests is not stored.
-- The shown arm target URL and title, plus the current tab URL and title while a session is active.
+- The URL and title of the tab the panel shows, and of the tab Stoplight last began arming. The latter stay after a failed arm and after **Detach**.
 - The per-origin allowlist used to decide which requests should be paused.
 - Captured request URLs (including query strings), methods, headers and available request bodies needed to present the paused queue and continue requests. These may contain cookies, authorization tokens, personal data or other secrets from the website being debugged. They are kept only in the memory of Stoplight's background worker and the open panel, never written to extension storage.
 - Session status, timestamps, forwarded-request counts and the latest error/detach reason.
