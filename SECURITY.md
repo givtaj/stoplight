@@ -27,7 +27,7 @@ Stoplight's manifest requests three permissions: `debugger`, `sidePanel` and `st
 
 The permission is much wider than this list. It lets an extension attach to any website tab without asking you again. Its commands include running script in a page and reading cookies and page content. Apart from reading the walkthrough reply above, Stoplight sends none of those commands, though the request headers it reads can include cookies. A bug or a compromised build could use the permission for more.
 
-What Stoplight does not do, from the same code and the manifest: it runs no code in pages, has no backend, telemetry or analytics, and makes no network requests of its own (its content security policy sets `connect-src 'self'`). Captured requests stay in the memory of the background worker and the open panel and are never written to extension storage.
+What the extension does not do, from the same code and the manifest: it runs no code in pages, has no backend, telemetry or analytics, and makes no network requests of its own (its content security policy sets `connect-src 'self'`). Captured requests stay in the memory of the background worker and the open panel and are never written to extension storage.
 
 `chrome.storage.session` holds a session summary:
 
