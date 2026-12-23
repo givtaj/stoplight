@@ -25,7 +25,7 @@ export default {
 };
 
 function reply(status, data, headers) {
-  return Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
+  return Response.json(data, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
 }
 
 // Stops at the limit, so a huge body is never taken in. Null means too large.
