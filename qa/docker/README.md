@@ -4,7 +4,7 @@ Run the M2 recovery build against a disposable loopback receiver in headless Lin
 
 ## Run from the repository root
 
-Use a full clone of the public repository, the verified alpha.5 upload ZIP, Node 22.12 or newer in the 22.x series, Python 3, the extension’s cached npm dependencies and a local Linux ARM64 Docker engine. The QA runner reuses the cached D1 Daedlo image `daedlo-universal:d1-alpha7-arm64-7f8d44008fbc`. The runner checks its image ID and architecture before building. It uses Docker's local legacy builder, available in the tested Docker Engine 29.9.3.
+Use a full clone of the public repository, the verified alpha.5 upload ZIP, Node 22.12 or newer in the 22.x series, Python 3, the extension’s npm dependencies from commit `aa34151` in the local npm cache, and a local Linux ARM64 Docker engine. The QA runner reuses the cached D1 Daedlo image `daedlo-universal:d1-alpha7-arm64-7f8d44008fbc`. The runner checks its image ID and architecture before building. It uses Docker's local legacy builder, available in the tested Docker Engine 29.9.3.
 
 ```bash
 set -e
