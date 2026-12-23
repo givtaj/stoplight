@@ -81,6 +81,78 @@ test("comparing and restoring a body keeps the header edit and other requests se
   }
 });
 
+test("the queue marks every request with an edited draft until the edit is undone", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const queue = sidePanel.locator(".queue-item");
+    const kinds = queue.locator(".kind");
+    const body = sidePanel.locator("#body-editor");
+    const headers = sidePanel.locator("#headers-editor");
+    for (const [index, name] of ["first", "second", "third"].entries()) {
+      await startFixtureRequest(targetPage, { url: `/api/${name}`, headers: { "content-type": "text/plain" }, body: name });
+      await expect(queue).toHaveCount(index + 1);
+    }
+
+    // Selecting a request makes a draft of it. That alone is no edit.
+    await queue.nth(1).click();
+    await expect(body).toHaveValue("second");
+    await expect(kinds).toHaveText(["text", "text", "text"]);
+    await body.fill("second draft");
+    await expect(kinds).toHaveText(["text", "Edited", "text"]);
+
+    await queue.nth(2).click();
+    const original = await headers.inputValue();
+    await setTextAreaValue(sidePanel, "#headers-editor", `${original}\nmissing-colon`);
+    await queue.first().click();
+    await expect(kinds).toHaveText(["text", "Edited", "Edited"]);
+    await expect(queue.nth(1)).toHaveAccessibleName(/\/api\/second .*Edited/);
+
+    await queue.nth(1).click();
+    await sidePanel.locator("#restore-body-button").click();
+    await expect(kinds).toHaveText(["text", "text", "Edited"]);
+    await queue.nth(2).click();
+    await headers.fill(original);
+    await expect(kinds).toHaveText(["text", "text", "text"]);
+    await server.expectRequestCountToRemain(0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("the keyboard reaches and selects a body that cannot be edited, and typing leaves it alone", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    // 0xFF is not valid UTF-8, so the body is shown but only its original bytes can be sent.
+    const bytes = [...Buffer.from("name=Ada"), 0xff];
+    const held = await startFixtureRequest(targetPage, {
+      url: "/api/latin1",
+      headers: { "content-type": "text/plain" },
+      body: bytes,
+    });
+    const body = sidePanel.locator("#body-editor");
+    await expect(body).toHaveValue(/name=Ada/);
+    await expect(body).not.toBeEditable();
+    const shown = await body.inputValue();
+
+    await sidePanel.locator(".queue-item").press("Tab");
+    await expect(body).toBeFocused();
+    await sidePanel.keyboard.press("ControlOrMeta+a");
+    expect(await sidePanel.evaluate(() => getSelection()?.toString())).toBe(shown);
+    await sidePanel.keyboard.type("x");
+    await expect(body).toHaveValue(shown);
+
+    await sidePanel.locator("#continue-unchanged-button").press("Enter");
+    expect(await waitForFixtureRequest(targetPage, held)).toMatchObject({ ok: true, status: 200 });
+    expect(server.requestsSnapshot).toMatchObject([{ path: "/api/latin1", bodyBytes: bytes }]);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("comparing a short note keeps both continue actions in view in a narrow panel", async ({}, testInfo) => {
   const harness = await launchStoplightHarness(testInfo);
   try {

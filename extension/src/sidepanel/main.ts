@@ -8,6 +8,8 @@ import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 type DraftState = {
   headerText: string;
   bodyText: string;
+  // Whether the draft differs from its request. Kept here so the queue needs no diff per row.
+  edited: boolean;
 };
 
 // The panel selects the next held request as soon as one is sent. A second press
@@ -516,6 +518,12 @@ function render(): void {
     ? `Saved for pages on ${allowlistSite}.`
     : "Open a website tab to save a list for its site.";
 
+  renderQueue();
+  renderDetail();
+  renderRequestPhase();
+}
+
+function renderQueue(): void {
   const focusedId = document.activeElement instanceof HTMLButtonElement
     ? document.activeElement.dataset.requestId
     : undefined;
@@ -524,7 +532,7 @@ function render(): void {
     ? state.queue
         .map((request) => {
           const selected = request.id === selectedRequestId;
-          const preflight = Boolean(corsPreflightMethod(request));
+          const mark = corsPreflightMethod(request) ? "CORS preflight" : drafts.get(request.id)?.edited ? "Edited" : null;
           const kind = request.body.kind === "empty" && request.body.captureStatus === "unavailable"
             ? "No preview"
             : request.body.kind;
@@ -536,7 +544,7 @@ function render(): void {
                 <span class="queue-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
               </span>
               <span class="queue-format">
-                <span class="kind${preflight ? " preflight" : ""}">${preflight ? "CORS preflight" : escapeHtml(kind)}</span>
+                <span class="kind${mark ? " mark" : ""}">${mark ?? escapeHtml(kind)}</span>
                 <span class="transport">${escapeHtml(request.resourceType)}</span>
               </span>
             </button>
@@ -547,9 +555,6 @@ function render(): void {
   if (focusedId) {
     refs.queueList.querySelector<HTMLButtonElement>(`[data-request-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
   }
-
-  renderDetail();
-  renderRequestPhase();
 }
 
 function renderArmTarget(): void {
@@ -604,8 +609,8 @@ function renderDetail(): void {
     refs.detailMeta.innerHTML = `<div class="empty-state">No paused request is selected.</div>`;
     refs.headersEditor.value = "";
     refs.bodyEditor.value = "";
-    refs.headersEditor.disabled = true;
-    refs.bodyEditor.disabled = true;
+    refs.headersEditor.readOnly = true;
+    refs.bodyEditor.readOnly = true;
     refs.bodyHint.textContent = "";
     refs.continueUnchangedButton.disabled = true;
     refs.continueEditedButton.disabled = true;
@@ -627,10 +632,11 @@ function renderDetail(): void {
     <span class="detail-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
   `;
   refs.payloadField.hidden = !bodyEditable && !body.text && (unavailable || Boolean(preflightMethod));
-  refs.headersEditor.disabled = !headersEditable;
+  // Read-only, not disabled: the keyboard can still reach, select and copy the text.
+  refs.headersEditor.readOnly = !headersEditable;
   refs.compareButton.hidden = !bodyEditable;
   refs.restoreBodyButton.hidden = !bodyEditable;
-  refs.bodyEditor.disabled = !bodyEditable;
+  refs.bodyEditor.readOnly = !bodyEditable;
   refs.headersEditor.value = draft.headerText;
   refs.bodyEditor.value = draft.bodyText;
   refs.bodyHint.textContent = bodyEditable ? "" : body.reason ?? "This body is inspect-only.";
@@ -703,6 +709,13 @@ function renderDiff(request: RequestRecord): void {
     return;
   }
 
+  // A draft with no diff, such as one with a header line that has no colon, is an edit too.
+  const draft = ensureDraft(request);
+  const edited = diff?.hasChanges ?? true;
+  if (draft.edited !== edited) {
+    draft.edited = edited;
+    renderQueue();
+  }
   refs.diffSummary.classList.toggle("changed", Boolean(diff?.hasChanges));
   refs.diffSummary.textContent = diff?.summary ?? "Could not compute the request diff.";
 }
@@ -887,6 +900,7 @@ function ensureDraft(request: RequestRecord): DraftState {
   const draft: DraftState = {
     headerText: request.headerText,
     bodyText: formatJsonBody(request.body),
+    edited: false,
   };
   drafts.set(request.id, draft);
   return draft;

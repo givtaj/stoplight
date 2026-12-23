@@ -295,6 +295,11 @@ test.describe("Stoplight extension release flows", () => {
       await expect(detail).toContainText("CORS preflight");
       await expect(detail.getByText(/Continue Unchanged.*POST|POST.*Continue Unchanged/)).toBeVisible();
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
+      // Its headers cannot be edited, but the keyboard still reaches them.
+      await sidePanel.locator("#header-settings > summary").press("Enter");
+      await sidePanel.keyboard.press("Tab");
+      await expect(sidePanel.locator("#headers-editor")).toBeFocused();
+      await expect(sidePanel.locator("#headers-editor")).not.toBeEditable();
       await continueUnchangedFromSidePanel(sidePanel);
 
       await expect(queueItem).toContainText("POST");
@@ -629,9 +634,9 @@ test.describe("Stoplight extension release flows", () => {
       expect(server.requestsSnapshot).toHaveLength(0);
 
       await expect(sidePanel.locator("#body-hint")).toContainText("Multipart payloads are inspect-only in v1.");
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       // Headers stay editable when only the body is inspect-only.
-      await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
+      await expect(sidePanel.locator("#headers-editor")).toBeEditable();
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
       await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 
@@ -691,9 +696,9 @@ test.describe("Stoplight extension release flows", () => {
         expect(server.requestsSnapshot).toHaveLength(0);
         await waitForText(sidePanel, "#request-phase", "held");
         await expect(sidePanel.locator("#body-hint")).toContainText("Binary payloads are inspect-only in v1.");
-        await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+        await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
         // Headers stay editable when only the body is inspect-only.
-        await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
+        await expect(sidePanel.locator("#headers-editor")).toBeEditable();
         await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
         await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 
