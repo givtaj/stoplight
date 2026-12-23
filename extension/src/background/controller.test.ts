@@ -1884,6 +1884,88 @@ describe("StoplightController", () => {
         expect(await storedLists(localStorage)).toEqual({ [siteA]: edited });
       });
     });
+
+    describe("reads and writes", () => {
+      // Saved by a version without the switch, as an update finds it.
+      const savedBeforeTheSwitch = { allowlistsByOrigin: { "https://example.com": ["https://example.com"] } };
+
+      function holdReads(controller: StoplightController) {
+        return controller.handleCommand({ type: "setHoldReads", holdReads: true });
+      }
+
+      function preflight(id: string) {
+        const { request, ...event } = bodyless(id, "OPTIONS");
+        return { ...event, request: { ...request, headers: { ...request.headers, "Access-Control-Request-Method": "PUT" } } };
+      }
+
+      it.each(["GET", "HEAD"])("lets a %s go at once, unchanged, while Also hold reads is off", async (method) => {
+        const { controller } = await armed({ localStorage: createStorage({ [PREFERENCES_STORAGE_KEY]: savedBeforeTheSwitch }) });
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", bodyless("read", method));
+
+        expect(controller.getState().queue).toEqual([]);
+        expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith(source, "Fetch.continueRequest", { requestId: "read" });
+      });
+
+      it("holds the same GET once Also hold reads is on", async () => {
+        const { controller } = await armed();
+        await holdReads(controller);
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", bodyless("read", "GET"));
+
+        expect(controller.getState().queue.map(({ id }) => id)).toEqual(["read"]);
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ["a POST", "off"], ["a POST", "on"], ["a CORS preflight", "off"], ["a CORS preflight", "on"],
+      ])("holds %s with Also hold reads %s", async (kind, setting) => {
+        const { controller } = await armed();
+        if (setting === "on") await holdReads(controller);
+        const paused = kind === "a POST" ? pausedRequest("write") : preflight("write");
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", paused);
+
+        expect(controller.getState().queue.map(({ id }) => id)).toEqual(["write"]);
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+      });
+
+      it.each(["before", "after"])(
+        "does not report a read it let through when Chrome sends the network event %s the pause",
+        async (order) => {
+          const { controller } = await armed();
+          const notices: InterceptionNotice[] = [];
+          controller.subscribe((event) => { if (event.type === "interception") notices.push(event.notice); });
+          const read = bodyless("read", "GET");
+          const sent = () => controller.handleDebuggerEvent(source, "Network.requestWillBeSent", {
+            requestId: read.networkId, type: "Fetch", request: { url: read.request.url, method: "GET" },
+          });
+          const paused = () => controller.handleDebuggerEvent(source, "Fetch.requestPaused", read);
+          if (order === "before") {
+            await sent();
+            await paused();
+          } else {
+            await paused();
+            await sent();
+          }
+          await controller.handleDebuggerEvent(source, "Network.responseReceived", { requestId: read.networkId, type: "Fetch", response: {} });
+
+          expect(controller.getState().queue).toEqual([]);
+          expect(notices.at(-1)?.unheldCount).toBe(0);
+        },
+      );
+
+      it("saves Also hold reads with the allowlists, keeps it across a restart and tells the panel", async () => {
+        const localStorage = createStorage({ [PREFERENCES_STORAGE_KEY]: savedBeforeTheSwitch });
+        const { controller } = await armed({ localStorage });
+        const shown: boolean[] = [];
+        controller.subscribe((event) => { if (event.type === "holdReads") shown.push(event.holdReads); });
+        await holdReads(controller);
+
+        expect((await localStorage.get(PREFERENCES_STORAGE_KEY))[PREFERENCES_STORAGE_KEY]).toEqual({ ...savedBeforeTheSwitch, holdReads: true });
+        const restarted = makeController({ localStorage });
+        await restarted.hydrate();
+        restarted.subscribe((event) => { if (event.type === "holdReads") shown.push(event.holdReads); });
+        expect(shown).toEqual([false, true, true]);
+      });
+    });
   });
 
   describe("traffic that bypasses interception", () => {
