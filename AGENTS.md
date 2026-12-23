@@ -31,6 +31,10 @@ To run one unit test file, use `npx vitest run src/background/controller.test.ts
 
 ## Conventions
 
-- Keep the manifest permissions at `debugger`, `sidePanel` and `storage`. Adding one needs a matching update to `SECURITY.md`, `docs/privacy/data-handling.md` and the store copy.
+- Keep the manifest permissions at `debugger`, `sidePanel` and `storage`. Ask the maintainer before adding any permission. An added one needs a matching update to `SECURITY.md`, `docs/privacy/data-handling.md` and the store copy.
+- Send only the Chrome DevTools Protocol commands that `SECURITY.md` names. Ask the maintainer before adding one.
+- Keep `connect-src 'self'` in the content security policy in `extension/public/manifest.json`. Ask the maintainer before loosening the policy.
+- Keep the port check in `bindWorkerPort` (`extension/src/background/index.ts`): only the side panel page may send commands.
+- Keep the allowlist check (`shouldPause` in `extension/src/background/controller.ts`): only requests to allowlisted origins are held.
 - Captured requests may hold secrets. Keep them in memory only, never in extension storage, logs or test fixtures.
 - Report security problems as `SECURITY.md` describes, and put no details in public issues.

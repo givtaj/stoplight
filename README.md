@@ -115,6 +115,8 @@ If Chrome reports “Debugger is not attached” after replacement, wait ten sec
 
 Report reproducible problems in [GitHub Issues](https://github.com/givtaj/stoplight/issues). Include the alpha version, Chrome/OS versions, expected and actual results, and a small synthetic example. Remove authorization headers, cookies, tokens, personal data and real request bodies from reports and screenshots.
 
+For a security problem, do not open a public issue: report it privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## v0.1 Limits
 
 - Chrome-only, MV3-only.
