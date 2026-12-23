@@ -1,11 +1,12 @@
 # Which requests can I edit?
 
-Stoplight holds outgoing Fetch and XMLHttpRequest (XHR) calls from one armed Chrome tab when the destination matches an origin in its allowlist. It shows the request’s method and URL and lets you edit its headers. You can also edit the body when it is text that Chrome supplies in full. To see the receiving side, try the [local order demo](../demo/README.md).
+Stoplight holds outgoing Fetch and XMLHttpRequest (XHR) writes, such as `POST`, `PUT`, `PATCH` and `DELETE`, from one armed Chrome tab when the destination matches an origin in its allowlist. Reads (`GET` and `HEAD`) go out at once unless you turn on **Also hold reads (GET, HEAD)** under **Origin allowlist**. Stoplight shows a held request’s method and URL and lets you edit its headers. You can also edit the body when it is text that Chrome supplies in full. To see the receiving side, try the [local order demo](../demo/README.md).
 
 | What the page sends | What you can do in Stoplight | Example |
 | --- | --- | --- |
 | JSON, plain text, XML, GraphQL, NDJSON, YAML or a URL-encoded form | Edit **Body payload** or **Raw headers**, then **Continue Edited**. | In the local demo, change an order’s JSON status or a Unicode text value. |
-| A bodyless request, such as most `GET` and `DELETE` calls | Edit **Raw headers**, then **Continue Edited**. A header edit adds no body. | **Send bodyless GET** in the local demo. |
+| A read: a `GET` or `HEAD` | It goes out at once, unchanged. To hold reads too, turn on **Also hold reads (GET, HEAD)**. | The list a page loads after a save. |
+| A bodyless request, such as a `DELETE`, or a `GET` while reads are held | Edit **Raw headers**, then **Continue Edited**. A header edit adds no body. | **Send bodyless GET** in the local demo. |
 | A multipart upload or a payload declared as binary | Inspect the available details. The body continues unchanged, and you can edit **Raw headers**. Chrome can omit the file preview. | **Send multipart form** or **Send binary payload** in the local demo. |
 | Text that is not valid UTF-8, such as a Latin-1 form | Stoplight labels it binary. The body continues unchanged, and you can edit **Raw headers**. | A form posted from a page that uses a legacy character set. [Byte-level tests](../extension/tests/e2e/request-fidelity.spec.ts) |
 | A truncated or unavailable body | Inspect the available preview. The body continues unchanged, and you can edit **Raw headers**. | A text upload over the 1 MiB preview limit. [Capture tests](../extension/tests/e2e/alpha-capture.spec.ts) |
@@ -18,9 +19,11 @@ Stoplight uses the declared content type to classify a payload. If the content t
 
 Check **Arm target** and confirm the intended tab is armed. Trigger a fresh action on the page. Stoplight intercepts requests at send time, so earlier traffic and server responses are outside its scope.
 
+Reads (`GET` and `HEAD`) are not held unless **Also hold reads (GET, HEAD)** is on under **Origin allowlist**.
+
 Stoplight can hold requests from same-site frames and dedicated workers. Cross-site frames require Chrome 125 or newer. On older versions, Stoplight leaves those frames alone and shows a notice. While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their requests can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. The same applies to API mocks a service worker provides, such as Mock Service Worker, and headers it adds. The panel says “Service workers are skipped until you detach” while this is in effect.
 
-Some traffic is still sent without appearing in the queue, even when the destination is in the allowlist: requests a service worker or shared worker sends on its own, such as background sync, and `navigator.sendBeacon` pings. When Stoplight sees an allowlisted Fetch or XHR call go out without being held, the queue shows a notice with the number of such requests and the last one. The notice also says when Chrome did not let Stoplight bypass the service worker or hold requests from cross-site frames.
+Some traffic is still sent without appearing in the queue, even when the destination is in the allowlist: requests a service worker or shared worker sends on its own, such as background sync, and `navigator.sendBeacon` pings. When Stoplight sees an allowlisted Fetch or XHR call that it would hold go out without being held, the queue shows a notice with the number of such requests and the last one. The notice also says when Chrome did not let Stoplight bypass the service worker or hold requests from cross-site frames.
 
 On first use the allowlist starts with the page origin. Later sessions restore the origins saved for that site. If your page at `https://app.example.com` sends its API call to `https://api.example.com/orders`, add `https://api.example.com` on its own line under **Origin allowlist**. Choose **Save Allowlist**, then repeat the action. Matching uses the exact scheme, hostname and port. Each subdomain needs its own entry, and `localhost` and `127.0.0.1` count as different hosts. The panel names the site each list is saved for. If a line is not a full origin, Stoplight names it and saves nothing until you correct it.
 
@@ -34,4 +37,4 @@ A header edit applies to the request you continue. If the server answers with a 
 
 Closing the panel clears its drafts and leaves interception active. Reopen it to handle the queue. **Detach** ends the session and can release held originals. To check a delivery, look for the result on the page or a receipt at the server. **Forwarded** in Stoplight means Chrome accepted the continue command. [How Stoplight handles request data](privacy/data-handling.md)
 
-In the TestYard Notes walkthrough, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. The queue displays the title returned by the notes API, even while the list refresh is held. Choose **Continue Unchanged** for that GET to let the page update.
+In the TestYard Notes walkthrough, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. The queue displays the title returned by the notes API, and the page refreshes its list on its own.

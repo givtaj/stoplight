@@ -34,7 +34,7 @@ If the page receives the original immediately, check the target URL and the pane
 | --- | --- |
 | **Queue three requests** | Make a draft for one, then choose **Play All Originals**. The server receives the three originals in queue order. |
 | **Send Unicode text**, **Send URL-encoded form**, **Send XML** | Edit a value and compare the received body and `bodyHex` in the event log. |
-| **Send bodyless GET** | Choose **Continue Unchanged**. The receipt shows an empty body. |
+| **Send bodyless GET** | Turn on **Also hold reads (GET, HEAD)** under **Origin allowlist** first. Choose **Continue Unchanged**. The receipt shows an empty body. |
 | **Send multipart form**, **Send binary payload** | The editors are disabled. Choose **Continue Unchanged** to deliver the original bytes. |
 | **Load image, script and stylesheet** | The page logs the asset loads and the Stoplight queue stays clear of them. |
 
