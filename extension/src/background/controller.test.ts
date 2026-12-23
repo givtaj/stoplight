@@ -222,6 +222,11 @@ function pausedRequest(id: string, postData: string | undefined = "original") {
   };
 }
 
+// Requests are paused before they are sent, so Fetch.getResponseBody finds no reply to read.
+const REQUEST_STAGE_ONLY = {
+  patterns: [{ resourceType: "XHR", requestStage: "Request" }, { resourceType: "Fetch", requestStage: "Request" }],
+};
+
 describe("StoplightController", () => {
   const debuggerApi = {
     attach: vi.fn<ControllerDependencies["debuggerApi"]["attach"]>(
@@ -1673,8 +1678,19 @@ describe("StoplightController", () => {
       const security = readFileSync(new URL("../../../SECURITY.md", import.meta.url), "utf8");
       const sent = debuggerApi.sendCommand.mock.calls.map(([, method]) => method);
       expect(sent).toContain("Fetch.continueRequest");
+      expect(commands("Fetch.enable")).toEqual([REQUEST_STAGE_ONLY]);
       // SECURITY.md names Network.getResponseBody as well, but only for 0.1.0-alpha.7.
       expect(sent.filter((method) => method === "Network.getResponseBody" || !security.includes(`\`${method}\``))).toEqual([]);
+    });
+
+    it("has no command in its code but the eight that SECURITY.md names for the current version", () => {
+      const code = readFileSync(new URL("./controller.ts", import.meta.url), "utf8");
+      // A command that does not stand in the call itself comes out as undefined and fails.
+      const inCode = code.split(".sendCommand(").slice(1).map((call) => /^\s*[\w.]+,\s*"([\w.]+)"/.exec(call)?.[1]);
+      expect([...new Set(inCode)].sort()).toEqual([
+        "Fetch.continueRequest", "Fetch.enable", "Fetch.getResponseBody", "Network.enable", "Network.getRequestPostData",
+        "Network.setBypassServiceWorker", "Runtime.runIfWaitingForDebugger", "Target.setAutoAttach",
+      ]);
     });
 
     describe("saving the allowlist", () => {
@@ -1948,6 +1964,7 @@ describe("StoplightController", () => {
         [frame, "Target.setAutoAttach"],
         [frame, "Runtime.runIfWaitingForDebugger"],
       ]);
+      expect(debuggerApi.sendCommand).toHaveBeenCalledWith(frame, "Fetch.enable", REQUEST_STAGE_ONLY);
     });
 
     it("lets a worker run without setting up holding twice", async () => {
