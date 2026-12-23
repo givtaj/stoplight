@@ -4,6 +4,8 @@
 
 Stoplight is designed to keep its data handling local to the browser.
 
+Where no version is named, this page describes version 0.1.0-alpha.7 and later. Versions up to 0.1.0-alpha.6 also kept captured requests in Chrome’s session storage. Versions up to 0.1.0-alpha.5 also ran a script in the armed page to read its address and title.
+
 ## Limited Use
 
 Stoplight uses and transfers information received from Chrome APIs in accordance with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/policies#user-data), including its [Limited Use requirements](https://developer.chrome.com/docs/webstore/program-policies/limited-use).
@@ -16,8 +18,6 @@ Stoplight uses and transfers information received from Chrome APIs in accordance
 These commitments also apply to information derived from tab or request data.
 
 ## Data Collected and Stored
-
-This section and the next two describe version 0.1.0-alpha.7 and later. Earlier versions also kept captured requests in Chrome’s session storage.
 
 Stoplight stores the following browser-local data:
 
