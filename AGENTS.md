@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Stoplight is a Chrome extension that pauses, inspects, edits and continues a tab's Fetch and XHR requests. The extension is TypeScript (Vite, Vitest, Playwright) in `extension/`. The core logic is Rust in `crates/core`, compiled to WebAssembly by `crates/wasm`.
+Stoplight is a Chrome extension that holds a tab's outgoing Fetch and XHR writes, and reads when **Also hold reads** is on, so a person can inspect, edit and continue them. The extension is TypeScript (Vite, Vitest, Playwright) in `extension/`. The core logic is Rust in `crates/core`, compiled to WebAssembly by `crates/wasm`.
 
 ## Layout
 

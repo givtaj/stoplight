@@ -2,7 +2,7 @@
 
 [Website](https://stoplight.givtaj.workers.dev/) · [Case study](https://givtaj.github.io/projects/stoplight/)
 
-Pause an outgoing Fetch or XHR request in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request.
+Pause an outgoing Fetch or XHR write, such as a `POST`, in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request. Holding only writes is the default from the first release after 0.1.0-alpha.7. Versions up to 0.1.0-alpha.7 hold reads (`GET` and `HEAD`) too.
 
 **[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Release notes](docs/release/release-status.md)
 
@@ -21,7 +21,7 @@ Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Deb
 2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows TestYard, then choose **Arm Current Tab**.
 3. Enter `Red light` in the website’s **Title** field and choose **Add note**. Stoplight holds the outgoing `POST /api/notes`.
 4. With the POST selected, change only its JSON `title` to `Green light`. You can select **Show the saved title from TestYard’s POST reply** to see what the server returns. Choose **Continue Edited**.
-5. TestYard now asks for its list with `GET /api/notes`. Stoplight selects that GET if it is next in the queue. Choose **Continue Unchanged** for the GET so the page can display the saved **Green light** note.
+5. TestYard now asks for its list with `GET /api/notes`. From the first release after 0.1.0-alpha.7, Stoplight lets reads go through, so the page displays the saved **Green light** note. Versions up to 0.1.0-alpha.7 hold that GET: choose **Continue Unchanged** for it.
 6. Choose **Detach** beside the debugger status and reload TestYard. The saved title still reads **Green light**. [Earlier alpha.4 Store-installed walkthrough](docs/release/release-status.md#first-chrome-web-store-release)
 
 To see both sides of an edit on your own machine, run the [local order demo](demo/README.md) and compare the form with the order the server received.
@@ -78,7 +78,7 @@ The release workflow treats both `extension/src/generated/stoplight_wasm/` and `
 2. Open Stoplight from the toolbar action.
 3. Review the arm target shown in the side panel.
 4. Click Arm Current Tab.
-5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch/XHR request from the page.
+5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch or XHR write, such as a `POST`, from the page.
 6. Select a request to inspect headers and body.
 7. Edit the request if needed. Choose **Compare** to check the original body against your draft. **Restore** resets the body and keeps your header edits.
 8. Use **Continue Unchanged**, **Continue Edited**, or **Play All Originals**.
@@ -101,9 +101,9 @@ https://api.example.com
 
 Enter one origin per line: scheme, hostname and port when non-default, without a path or query string. Matching is exact; wildcards and automatic subdomain matching are not supported. For local apps, `http://localhost:3000` and `http://localhost:8080` are different origins, as are `localhost` and `127.0.0.1`.
 
-Chrome may send an `OPTIONS` request before a cross-origin API call. When the queue labels it **CORS preflight**, select it to see which method Chrome wants to send. Choose **Continue Unchanged**. If the server permits the method, look for the follow-up request in the queue and select it to inspect or edit its payload.
+Chrome may send an `OPTIONS` request before a cross-origin API call. When the queue labels it **CORS preflight**, select it to see which method Chrome wants to send. Choose **Continue Unchanged**. If the server permits the method, look for the follow-up request in the queue and select it to inspect or edit its payload. From the first release after 0.1.0-alpha.7, a read (`GET` or `HEAD`) that needs a preflight is held at its `OPTIONS` request. If the server permits it, the read then goes out at once unless **Also hold reads (GET, HEAD)** is on.
 
-If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. Static images, scripts and stylesheets continue automatically. The [request support guide](docs/request-support.md) covers missing requests, editable payloads and inspect-only uploads.
+If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. From the first release after 0.1.0-alpha.7, reads (`GET` and `HEAD`) are not held unless **Also hold reads (GET, HEAD)** is on at the bottom of the side panel. Static images, scripts and stylesheets continue automatically. The [request support guide](docs/request-support.md) covers missing requests, editable payloads and inspect-only uploads.
 
 ## Unpacked Alpha Updates, Recovery and Removal
 
@@ -127,7 +127,7 @@ For a security problem, do not open a public issue: report it privately, as [SEC
 - Responses are not editable.
 - Multipart bodies, bodies declared with nontext content types, bodies that are not valid UTF-8 and bodies Chrome cannot show in full are inspect-only: the body continues unchanged, and the request’s headers can still be edited. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
 - While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their Fetch and XHR calls can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. On Chrome 125 or newer, Stoplight can also hold requests from cross-site frames in the armed tab.
-- Requests a service worker or shared worker sends on its own, and `navigator.sendBeacon` pings, are not held. When an allowlisted Fetch or XHR call goes out without being held, the panel says so and names the last one. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
+- Requests a service worker or shared worker sends on its own, and `navigator.sendBeacon` pings, are not held. When an allowlisted Fetch or XHR call that Stoplight would hold goes out without being held, the panel says so and names the last one, except after some redirects or when the call ends without a response. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - A header edit does not survive a 307 or 308 redirect. Chrome sends the redirected request with the page’s original headers. [What happens to held requests?](docs/request-support.md#what-happens-to-held-requests)
 - Static assets are auto-continued and are not part of the paused queue in v0.1.
 - A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.

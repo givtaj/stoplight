@@ -6,6 +6,7 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 
 ## [Unreleased]
 
+- Stoplight holds only writes by default. A `GET` or `HEAD` to an allowlisted origin goes out at once, unchanged, so the reads a page makes around a save no longer wait in the queue. Every other method is still held, including a CORS preflight (`OPTIONS`), so a read that needs a preflight is held at its `OPTIONS` request first. To hold reads too, turn on **Also hold reads (GET, HEAD)** at the bottom of the side panel. It is one setting for every site. It starts off, also after an update, and is saved with your allowlists. In the Notes walkthrough, TestYard now refreshes its list on its own. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - A JSON body that arrives on one line is spread over several lines in the draft and after **Restore**, so each field gets its own line. **Compare** shows the original as it arrived. Stoplight spreads only a compact body it labels JSON, and only when no value, key or escape would change. A body you leave alone still goes out exactly as Chrome holds it.
 
 ## [0.1.0-alpha.7] - 2026-12-12

@@ -165,9 +165,10 @@ appRoot.innerHTML = `
       <ol>
         <li>Open <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">TestYard Notes</a>. Choose <strong>Quick login (demo account)</strong> if prompted. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
         <li>On the website, type <code>Red light</code> in <strong>Title</strong> and choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only the title to <code>Green light</code>.</li>
-        <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue. Choose <strong>Continue Unchanged</strong> for the refresh GET, then <strong>Detach</strong>.</li>
+        <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue and the refreshed list on the website, then choose <strong>Detach</strong>.</li>
       </ol>
     </details>
+    <label class="hold-reads"><input id="hold-reads" type="checkbox"> Also hold reads (GET, HEAD)</label>
   </div>
 `;
 
@@ -186,6 +187,7 @@ const refs = {
   sessionExitHint: query<HTMLParagraphElement>("#session-exit-hint"),
   panelCloseHint: query<HTMLParagraphElement>("#panel-close-hint"),
   saveAllowlistButton: query<HTMLButtonElement>("#save-allowlist-button"),
+  holdReads: query<HTMLInputElement>("#hold-reads"),
   playAllButton: query<HTMLButtonElement>("#play-all-button"),
   sessionContext: query<HTMLElement>("#session-context"),
   detailPanel: query<HTMLElement>(".detail-panel"),
@@ -271,6 +273,7 @@ refs.saveAllowlistButton.addEventListener("click", () => {
   }
   send({ type: "updateAllowlist", origins, siteOrigin });
 });
+refs.holdReads.addEventListener("change", () => send({ type: "setHoldReads", holdReads: refs.holdReads.checked }));
 refs.playAllButton.addEventListener("click", () => send({ type: "continueAll" }));
 refs.continueUnchangedButton.addEventListener("click", (event) => {
   if (!selectedRequestId || isDoubleClickTail(event)) {
@@ -402,6 +405,11 @@ function connectPort(): void {
       if (event.type === "interception") {
         interceptionNotice = event.notice;
         renderInterceptionNotice();
+        return;
+      }
+
+      if (event.type === "holdReads") {
+        refs.holdReads.checked = event.holdReads;
         return;
       }
 
@@ -585,8 +593,11 @@ function renderDetail(): void {
   refs.detailPanel.hidden = !request;
   const preflightMethod = request && corsPreflightMethod(request);
   refs.preflightHint.hidden = !preflightMethod;
+  const afterPreflight = preflightMethod === "GET" || preflightMethod === "HEAD"
+    ? `the ${preflightMethod} goes out at once unless Also hold reads is on.`
+    : "look for that request in the queue.";
   refs.preflightHint.textContent = preflightMethod
-    ? `CORS preflight. Choose Continue Unchanged to check whether the server allows ${preflightMethod}. If it does, look for that request in the queue.`
+    ? `CORS preflight. Choose Continue Unchanged to check whether the server allows ${preflightMethod}. If it does, ${afterPreflight}`
     : "";
   if (!request) {
     refs.detailTitle.textContent = "Select a paused request";
@@ -787,7 +798,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     case "waiting":
       return {
         label: "waiting",
-        detail: "Trigger a Fetch or XHR in the armed tab. If your API uses another origin, add it to the allowlist.",
+        detail: "Trigger a Fetch or XHR in the armed tab. Reads (GET, HEAD) go through unless Also hold reads is on. A CORS preflight to an origin on the allowlist is always held. If your API uses another origin, add it to the allowlist.",
         tone: "ok",
       };
     case "forwarded":
@@ -923,8 +934,8 @@ function renderInterceptionNotice(): void {
   const { unheldCount, lastUnheld, unavailable } = interceptionNotice;
   if (armed && unheldCount > 0 && lastUnheld) {
     const what = unheldCount === 1
-      ? "1 request to an allowlisted origin was sent without being held"
-      : `${unheldCount} requests to allowlisted origins were sent without being held`;
+      ? "1 request that Stoplight would hold was sent without being held"
+      : `${unheldCount} requests that Stoplight would hold were sent without being held`;
     const why = lastUnheld.reason === "serviceWorker"
       ? "The page’s service worker answered it."
       : "Chrome did not offer it for holding.";
