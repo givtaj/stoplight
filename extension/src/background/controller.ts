@@ -1547,7 +1547,8 @@ export class StoplightController {
 
   /**
    * Saves one write at a time, so none saves over another. A change passed in applies
-   * only once it is saved. updateAllowlist does not pass its change, which applies at once.
+   * only once it is saved. updateAllowlist changes this.preferences before the save, and
+   * a failed save does not undo that. The armed session gets the new list only after the save.
    */
   private async persistPreferences(change: Partial<StoplightPreferences> = {}): Promise<void> {
     const write = this.preferencesWrite.catch(() => undefined).then(async () => {

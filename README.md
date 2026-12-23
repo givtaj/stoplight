@@ -78,7 +78,7 @@ The release workflow treats both `extension/src/generated/stoplight_wasm/` and `
 2. Open Stoplight from the toolbar action.
 3. Review the arm target shown in the side panel.
 4. Click Arm Current Tab.
-5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch/XHR request from the page.
+5. Check the Origin allowlist, adding any separate API origins as described below, then trigger a Fetch or XHR write, such as a `POST`, from the page.
 6. Select a request to inspect headers and body.
 7. Edit the request if needed. Choose **Compare** to check the original body against your draft. **Restore** resets the body and keeps your header edits.
 8. Use **Continue Unchanged**, **Continue Edited**, or **Play All Originals**.
@@ -127,7 +127,7 @@ For a security problem, do not open a public issue: report it privately, as [SEC
 - Responses are not editable.
 - Multipart bodies, bodies declared with nontext content types, bodies that are not valid UTF-8 and bodies Chrome cannot show in full are inspect-only: the body continues unchanged, and the request’s headers can still be edited. Chrome may omit captured binary/file body text. Without a content type, body classification uses text heuristics.
 - While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their Fetch and XHR calls can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. On Chrome 125 or newer, Stoplight can also hold requests from cross-site frames in the armed tab.
-- Requests a service worker or shared worker sends on its own, and `navigator.sendBeacon` pings, are not held. When an allowlisted Fetch or XHR call that Stoplight would hold goes out without being held, the panel says so and names the last one, except after some redirects. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
+- Requests a service worker or shared worker sends on its own, and `navigator.sendBeacon` pings, are not held. When an allowlisted Fetch or XHR call that Stoplight would hold goes out without being held, the panel says so and names the last one, except after some redirects or when the call ends without a response. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 - A header edit does not survive a 307 or 308 redirect. Chrome sends the redirected request with the page’s original headers. [What happens to held requests?](docs/request-support.md#what-happens-to-held-requests)
 - Static assets are auto-continued and are not part of the paused queue in v0.1.
 - A debugger detach ends the session and requires re-arming. Detach can release held requests unchanged; it is not a request-cancel action.

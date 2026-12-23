@@ -798,7 +798,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     case "waiting":
       return {
         label: "waiting",
-        detail: "Trigger a Fetch or XHR in the armed tab. Reads (GET, HEAD) go through unless Also hold reads is on, but a CORS preflight is always held. If your API uses another origin, add it to the allowlist.",
+        detail: "Trigger a Fetch or XHR in the armed tab. Reads (GET, HEAD) go through unless Also hold reads is on. A CORS preflight to an origin on the allowlist is always held. If your API uses another origin, add it to the allowlist.",
         tone: "ok",
       };
     case "forwarded":
@@ -934,8 +934,8 @@ function renderInterceptionNotice(): void {
   const { unheldCount, lastUnheld, unavailable } = interceptionNotice;
   if (armed && unheldCount > 0 && lastUnheld) {
     const what = unheldCount === 1
-      ? "1 request to an allowlisted origin was sent without being held"
-      : `${unheldCount} requests to allowlisted origins were sent without being held`;
+      ? "1 request that Stoplight would hold was sent without being held"
+      : `${unheldCount} requests that Stoplight would hold were sent without being held`;
     const why = lastUnheld.reason === "serviceWorker"
       ? "The page’s service worker answered it."
       : "Chrome did not offer it for holding.";
