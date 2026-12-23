@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NOTES_EXAMPLE_API, NOTES_EXAMPLE_PAGE } from "../shared/example";
 import { EMPTY_SESSION_STATE, SESSION_STORAGE_KEY, PREFERENCES_STORAGE_KEY, type ContinueBuildInput, type InterceptionNotice, type SessionEvent, type SessionState, type StoplightPreferences } from "../shared/types";
 import { allowlistSiteOrigin, getOrigin, headersToText } from "../shared/utils";
 import type { StoplightWasmApi } from "../shared/wasm";
@@ -1646,6 +1649,32 @@ describe("StoplightController", () => {
       await controller.handleDebuggerEvent(source, "Network.loadingFailed", { requestId: "other-fetch", type: "Fetch", canceled: true });
       expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
       expect(controller.getState().queue).toHaveLength(1);
+    });
+
+    it("sends only commands that SECURITY.md names while a note goes out edited and its reply arrives", async () => {
+      const tab = { id: 12, url: NOTES_EXAMPLE_PAGE, title: "Practice page" };
+      tabsApi.query.mockResolvedValue([tab]);
+      tabsApi.get.mockResolvedValue(tab);
+      const controller = makeController();
+      await controller.hydrate();
+      await controller.armActiveTab();
+      const note = pausedRequest("note", '{"title":"Red light"}');
+      note.request.url = NOTES_EXAMPLE_API;
+      note.request.headers["content-type"] = "application/json";
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", note);
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "note", headerText: "content-type: application/json", bodyText: '{"title":"Green light"}',
+      });
+      await controller.handleDebuggerEvent(source, "Network.responseReceived", {
+        requestId: note.networkId, type: "Fetch", response: { url: NOTES_EXAMPLE_API, status: 201, mimeType: "application/json" },
+      });
+      await controller.handleDebuggerEvent(source, "Network.loadingFinished", { requestId: note.networkId, encodedDataLength: 23 });
+
+      const security = readFileSync(new URL("../../../SECURITY.md", import.meta.url), "utf8");
+      const sent = debuggerApi.sendCommand.mock.calls.map(([, method]) => method);
+      expect(sent).toContain("Fetch.continueRequest");
+      // SECURITY.md names Network.getResponseBody as well, but only for 0.1.0-alpha.7.
+      expect(sent.filter((method) => method === "Network.getResponseBody" || !security.includes(`\`${method}\``))).toEqual([]);
     });
 
     describe("saving the allowlist", () => {
