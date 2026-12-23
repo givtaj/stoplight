@@ -301,6 +301,11 @@ test.describe("Developer alpha lifecycle and retention", () => {
         ?? await context.waitForEvent("serviceworker", { predicate: belongsToExtension, timeout: 5000 });
       let previousWorkerClosed = false;
       previousWorker.once("close", () => { previousWorkerClosed = true; });
+      // Current Chrome starts an unpacked extension again only while Developer mode is on.
+      const extensionsPage = await context.newPage();
+      await extensionsPage.goto("chrome://extensions");
+      await extensionsPage.evaluate("chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })");
+      await extensionsPage.close();
       await sidePanel.evaluate(() => setTimeout(() => chrome.runtime.reload(), 0));
       await expect.poll(() => previousWorkerClosed).toBe(true);
       await expect.poll(() => context.serviceWorkers().some((worker) =>
