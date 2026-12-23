@@ -27,9 +27,7 @@ import {
   restoreOriginalNewlines,
   sameHeaders,
 } from "../shared/utils";
-import { isExampleNote } from "../shared/example";
 import type { StoplightWasmApi } from "../shared/wasm";
-import { ExampleReceipt } from "./example-receipt";
 
 const CDP_PROTOCOL_VERSION = "1.3";
 const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
@@ -154,7 +152,6 @@ export class StoplightController {
   private detachIntent?: { tabId: number; reason: string };
   private armInFlight = false;
   private playAllInFlight = false;
-  private exampleReceipt?: ExampleReceipt;
   private readonly documentLoads = new Set<string>();
   /** Network ids of fetch() calls. Chrome's Fetch domain labels them "XHR". */
   private readonly fetchCalls = new Set<string>();
@@ -190,7 +187,6 @@ export class StoplightController {
     return () => {
       this.subscribers.delete(listener);
       if (!this.subscribers.size && this.stopWatchingActiveTab) {
-        this.clearExampleReceipt();
         this.stopWatchingActiveTab();
         this.stopWatchingActiveTab = undefined;
         this.targetRefreshGeneration += 1;
@@ -260,7 +256,7 @@ export class StoplightController {
         await this.continueRequest(command.requestId);
         return;
       case "continueRequest":
-        await this.continueRequest(command.requestId, command.headerText, command.bodyText, command.confirmExample);
+        await this.continueRequest(command.requestId, command.headerText, command.bodyText);
         return;
       case "continueAll":
         await this.continueAll();
@@ -436,7 +432,6 @@ export class StoplightController {
   }
 
   async detach(reason: string): Promise<boolean> {
-    this.exampleReceipt?.finish(null);
     const tabId = this.state.tabId;
     if (!tabId) {
       this.sessionGeneration += 1;
@@ -469,7 +464,6 @@ export class StoplightController {
   }
 
   private async finishDetach(reason: string): Promise<void> {
-    this.clearExampleReceipt();
     this.sessionGeneration += 1;
     this.pauseQueue = Promise.resolve();
     this.pendingRequests.clear();
@@ -511,10 +505,6 @@ export class StoplightController {
 
     if (method !== "Fetch.requestPaused") {
       this.trackUnheldTraffic(this.toSession(source), method, params);
-      const receipt = this.exampleReceipt;
-      if (receipt && receipt.session.tabId === source.tabId && receipt.session.sessionId === this.toSession(source).sessionId) {
-        await receipt.onNetworkEvent(method, params);
-      }
       await this.onPageNetworkEvent(method, params);
       return;
     }
@@ -627,11 +617,10 @@ export class StoplightController {
     requestId: string,
     headerText?: string,
     bodyText?: string,
-    confirmExample = false,
   ): Promise<void> {
     const generation = this.sessionGeneration;
     const held = this.pendingRequests.get(requestId)?.request;
-    const outcome = await this.dispatchContinue(requestId, headerText, bodyText, confirmExample);
+    const outcome = await this.dispatchContinue(requestId, headerText, bodyText);
     if (outcome === "failed" || generation !== this.sessionGeneration) {
       return;
     }
@@ -704,7 +693,6 @@ export class StoplightController {
     requestId: string,
     headerText?: string,
     bodyText?: string,
-    confirmExample = false,
   ): Promise<ContinueOutcome> {
     const pending = this.pendingRequests.get(requestId);
     if (this.continuingRequests.has(requestId)) {
@@ -716,10 +704,8 @@ export class StoplightController {
     }
 
     const { request } = pending;
-    const hasDraft = headerText !== undefined || bodyText !== undefined;
     const generation = this.sessionGeneration;
 
-    let receipt: ExampleReceipt | undefined;
     try {
       this.continuingRequests.set(requestId, generation);
       // Send only what the user changed. Anything left alone stays exactly as
@@ -766,9 +752,6 @@ export class StoplightController {
           overrides.postData = command.postDataBase64 ?? "";
         }
       }
-      if (hasDraft && confirmExample && this.subscribers.size && isExampleNote(this.state.tabUrl, request)) {
-        receipt = this.startExampleReceipt(pending);
-      }
       await this.deps.debuggerApi.sendCommand(pending.session, "Fetch.continueRequest", {
         requestId,
         ...overrides,
@@ -777,10 +760,8 @@ export class StoplightController {
         return "failed";
       }
       this.pendingRequests.delete(requestId);
-      receipt?.didContinue();
       return "continued";
     } catch (error) {
-      receipt?.finish(null);
       if (isInvalidInterception(error)) {
         // Chrome no longer holds this request: the page cancelled it first.
         return generation === this.sessionGeneration ? "cancelled" : "failed";
@@ -792,35 +773,6 @@ export class StoplightController {
         this.continuingRequests.delete(requestId);
       }
     }
-  }
-
-  private startExampleReceipt({ request, session }: PendingRequest): ExampleReceipt | undefined {
-    const { id, networkId, url } = request;
-    const pageUrl = this.state.tabUrl;
-    const report = (title: string | null) => {
-      this.exampleReceipt = undefined;
-      for (const subscriber of this.subscribers) {
-        subscriber({ type: "exampleReceipt", requestId: id, tabId: session.tabId, title });
-      }
-    };
-    this.exampleReceipt?.finish(null);
-    if (!networkId) {
-      report(null);
-      return undefined;
-    }
-    const receipt = new ExampleReceipt(
-      session, networkId, url,
-      async () => (await this.deps.tabsApi.get(session.tabId))?.url === pageUrl,
-      () => this.deps.debuggerApi.sendCommand(session, "Network.getResponseBody", { requestId: networkId }),
-      report,
-    );
-    this.exampleReceipt = receipt;
-    return receipt;
-  }
-
-  private clearExampleReceipt(): void {
-    this.exampleReceipt?.dispose();
-    this.exampleReceipt = undefined;
   }
 
   private describePausedRequest(paused: PausedRequestEvent, capture: BodyCapture, receivedAtMs: number): RequestRecord {

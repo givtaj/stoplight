@@ -43,7 +43,7 @@ That permission is required because MV3 extensions cannot rely on blocking `webR
 
 Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Within that tab it asks pages to bypass their service worker until the session ends. On Chrome 125 or newer it can also hold requests from cross-site frames. Chrome returns the list of open pages and other debug targets, including workers and other extensions’ pages, as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
 
-Starting with alpha.5, an option in the first walkthrough allows Stoplight to read the reply to the walkthrough’s POST through the debugger. In versions up to alpha.7 it is **Show the saved title from TestYard’s POST reply**, in later versions **Show the received title from the practice page’s POST reply**. It displays the returned title in the panel for that session. [Data handling](../privacy/data-handling.md#network-behavior)
+In alpha.5 to alpha.7, selecting **Show the saved title from TestYard’s POST reply** during the Notes example allows Stoplight to read that creation response through the debugger. It displays the returned title in the panel for that session. Later versions do not have this option. [Data handling](../privacy/data-handling.md#network-behavior)
 
 ### `sidePanel`
 
