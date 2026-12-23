@@ -82,7 +82,7 @@ test("the practice page explains a note without a usable reply and takes the nex
     for (const fail of failures) {
       await harness.targetPage.route("**/api/notes", fail);
       await addNote.click();
-      await expect.soft(message).toHaveText("The page got no usable reply. Check your internet connection, then choose Add note to try again.");
+      await expect.soft(message).toHaveText("The page got no usable reply. The practice page may be busy. Check your internet connection, or try again later.");
       await expect.soft(received).toBeHidden();
       await harness.targetPage.unroute("**/api/notes");
       await addNote.click();
