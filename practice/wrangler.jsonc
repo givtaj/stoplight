@@ -7,6 +7,8 @@
   "main": "worker.mjs",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public" },
+  // One public address. By default, each uploaded version gets one of its own too.
+  "preview_urls": false,
   // Cloudflare turns request logs on for a new Worker. They hold URLs, headers and
   // IP addresses. Keep them off, as docs/privacy/data-handling.md says.
   "observability": { "enabled": false }
