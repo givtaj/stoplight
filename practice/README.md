@@ -2,7 +2,7 @@
 
 This is the page for the first walkthrough, [Try it with a note](../README.md#try-it-with-a-note). It sends one note and shows the title it sent beside the title the server received.
 
-- `public/` is the page. Cloudflare serves these files as they are.
+- `public/` is the page. Cloudflare serves its files as they are, with the headers from `_headers`.
 - `worker.mjs` is the server. It answers `POST /api/notes` with the note's title and stores nothing.
 - `wrangler.jsonc` sets up a Cloudflare Worker of its own, `stoplight-practice`, apart from the [website](../site/README.md).
 

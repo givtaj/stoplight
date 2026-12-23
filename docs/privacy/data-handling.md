@@ -40,7 +40,7 @@ Chrome clears `storage.session` when the extension is disabled, reloaded or upda
 
 ## Network Behavior
 
-Stoplight does not require its own backend service for v0.1.
+The extension has no backend.
 
 The extension works by attaching to the active tab through Chrome's Debugger API and using the DevTools Protocol `Fetch` and `Network` domains to pause matching outgoing requests. Within the armed tab, it asks the tab’s pages to bypass their service worker. On Chrome 125 or newer it also attaches to frames from other sites in that tab. The same origin allowlist applies to their requests. Chrome ends both when the debugger detaches. It does not proxy traffic through an external server.
 
@@ -52,11 +52,11 @@ Since version 0.1.0-alpha.4, closing the last connected panel ends observation o
 
 ## Practice Page
 
-The [practice page](https://stoplight-practice.givtaj.workers.dev/) for the first walkthrough is a site of the Stoplight project. When you add a note there, its server receives the request, returns the note’s title and stores nothing. The page’s code sets no cookie and uses no browser storage or analytics. Cloudflare hosts the page, so it also handles these requests, including your IP address. Its [configuration](../../practice/wrangler.jsonc) turns off Workers Logs, the request logs that Cloudflare can keep for a site.
+The [practice page](https://stoplight-practice.givtaj.workers.dev/) for the first walkthrough is a site of the Stoplight project. When you add a note there, its server receives the request, returns the note’s title and stores nothing. The page’s code sets no cookie and uses no browser storage or analytics. Cloudflare hosts the page, so it also handles these requests, including your IP address, under its own privacy policy. The page’s [configuration](../../practice/wrangler.jsonc) turns off Workers Logs, the request logs that Cloudflare would otherwise store for the project.
 
 ## Data Sharing
 
-Stoplight has no telemetry or external backend and does not send captured data to a separate service. Continuing a request sends it to its original destination, with edits only when explicitly requested. Play All sends originals. Detachment or browser cleanup may also let held original requests proceed; pausing is not cancellation. The destination website still handles requests according to its own behavior and privacy practices.
+The extension has no telemetry or external backend and does not send captured data to a separate service. Continuing a request sends it to its original destination, with edits only when explicitly requested. Play All sends originals. Detachment or browser cleanup may also let held original requests proceed; pausing is not cancellation. The destination website still handles requests according to its own behavior and privacy practices.
 
 ## User Control
 

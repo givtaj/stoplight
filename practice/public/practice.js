@@ -30,7 +30,7 @@
         message.textContent = `The server refused the note. ${reply.error} Choose Add note to try again.`;
       }
     } catch {
-      message.textContent = 'The page got no usable reply. Check your internet connection, then choose Add note to try again.';
+      message.textContent = 'The page got no usable reply. The practice page may be busy. Check your internet connection, or try again later.';
     }
     button.ariaDisabled = 'false';
   });

@@ -19,6 +19,7 @@ describe("practice server", () => {
     expect(Object.fromEntries(response.headers)).toEqual({
       "cache-control": "no-store",
       "content-type": "application/json",
+      "x-content-type-options": "nosniff",
     });
     expect(await response.json()).toEqual({ title });
   });
@@ -51,6 +52,7 @@ describe("practice server", () => {
   it("reads 4 KB and refuses a longer body without reading it all", async () => {
     const note = '{"title":"Green light"}';
     expect((await post(note.padEnd(4096))).status).toBe(201);
+    expect((await post(note.padEnd(4097))).status).toBe(400);
 
     let chunks = 0;
     const endless = new ReadableStream({
