@@ -2,9 +2,9 @@
 
 ## Reporting a vulnerability
 
-Please do not put details of a security problem in a public issue. Use GitHub's private vulnerability reporting instead: open this repository's **Security** tab and select **Report a vulnerability**, or go to the [report form](https://github.com/givtaj/stoplight/security/advisories/new). The report is visible to you and the repository's maintainers.
+Please do not put details of a security problem in a public issue. Use GitHub's private vulnerability reporting instead: open this repository's **Security and quality** tab and select **Report a vulnerability**, or go to the [report form](https://github.com/givtaj/stoplight/security/advisories/new).
 
-In the report, put the Stoplight version (shown in the side panel and in `manifest.json`), your Chrome version and the steps to reproduce.
+In the report, put the Stoplight version (shown on the extension's Details page in `chrome://extensions` and in `manifest.json`), your Chrome version and the steps to reproduce.
 
 ## Supported versions
 
