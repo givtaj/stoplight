@@ -7,7 +7,17 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 
+import practiceServer from "../../../practice/worker.mjs";
 import { PREFERENCES_STORAGE_KEY, type StoplightPreferences } from "../../src/shared/types";
+
+export const PRACTICE_PAGE = "https://stoplight-practice.givtaj.workers.dev/";
+const PRACTICE_FILES = new URL("../../../practice/public/", import.meta.url);
+const CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".png": "image/png",
+};
 
 export type CapturedRequest = {
   method: string;
@@ -32,7 +42,6 @@ export type StoplightHarness = {
 
 export class TestServer {
   private readonly requests: CapturedRequest[] = [];
-  private savedExampleNote: { id: string; title: string } | null = null;
   private readonly png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgaPj/HwAEggJ/59habAAAAABJRU5ErkJggg==",
     "base64",
@@ -140,8 +149,43 @@ export class TestServer {
     return found;
   }
 
+  private record(req: IncomingMessage | Http2ServerRequest, url: URL, body: Buffer): void {
+    this.requests.push({
+      method: req.method ?? "GET",
+      path: url.pathname + url.search,
+      headers: req.headers,
+      body: body.toString("utf8"),
+      bodyBytes: Array.from(body),
+      httpVersion: req.httpVersion,
+      receivedAtMs: Date.now(),
+    });
+  }
+
+  /** Answers as Cloudflare does: with a file of the real page, or else with the real server's script. */
+  private async answerPracticePage(req: IncomingMessage | Http2ServerRequest, res: ServerResponse | Http2ServerResponse, url: URL): Promise<void> {
+    const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+    let reply: Response;
+    if (req.method === "GET" && fs.readdirSync(PRACTICE_FILES).includes(file)) {
+      // Not recorded, so the counts hold only what reaches the script.
+      reply = new Response(fs.readFileSync(new URL(file, PRACTICE_FILES)), {
+        headers: { "Content-Type": CONTENT_TYPES[path.extname(file)] },
+      });
+    } else {
+      const body = await readBody(req);
+      this.record(req, url, body);
+      reply = await practiceServer.fetch(new Request(url, { method: req.method, body: body.length ? body : undefined }));
+    }
+    res.statusCode = reply.status;
+    reply.headers.forEach((value, name) => res.setHeader(name, value));
+    res.end(Buffer.from(await reply.arrayBuffer()));
+  }
+
   private async handleRequest(req: IncomingMessage | Http2ServerRequest, res: ServerResponse | Http2ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", this.origin);
+    if (req.headers.host === new URL(PRACTICE_PAGE).host) {
+      await this.answerPracticePage(req, res, url);
+      return;
+    }
     const body = await readBody(req);
     const writeHead = (status: number, headers: Record<string, string> = {}) => {
       res.statusCode = status;
@@ -156,40 +200,7 @@ export class TestServer {
       return;
     }
 
-    this.requests.push({
-      method: req.method ?? "GET",
-      path: url.pathname + url.search,
-      headers: req.headers,
-      body: body.toString("utf8"),
-      bodyBytes: Array.from(body),
-      httpVersion: req.httpVersion,
-      receivedAtMs: Date.now(),
-    });
-
-    if (url.pathname === "/practice/notes") {
-      writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(fs.readFileSync(new URL("./fixtures/notes.html", import.meta.url)));
-      return;
-    }
-
-    if (url.pathname === "/api/notes" && req.method === "POST" && req.headers.host === "testyard.onrender.com") {
-      const { title } = JSON.parse(body.toString("utf8"));
-      this.savedExampleNote = { id: "fixture-note", title: title.trim() };
-      writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ success: true, status: 201, data: this.savedExampleNote }));
-      return;
-    }
-
-    if (url.pathname === "/api/notes" && req.method === "GET") {
-      writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      if (req.headers.host === "testyard.onrender.com") {
-        res.end(JSON.stringify(this.savedExampleNote));
-      } else {
-        const saved = this.requests.filter((entry) => entry.method === "POST" && entry.path === "/api/notes").at(-1);
-        res.end(saved?.body ?? "null");
-      }
-      return;
-    }
+    this.record(req, url, body);
 
     if (url.pathname === "/asset.png") {
       writeHead(200, {
@@ -270,9 +281,9 @@ window.serviceWorkerReady = navigator.serviceWorker.register("/service-worker.js
 
 export async function launchStoplightHarness(
   testInfo: TestInfo,
-  options: { https?: boolean; http2?: boolean; installViaCdp?: boolean; notesExample?: boolean } = {},
+  options: { https?: boolean; http2?: boolean; installViaCdp?: boolean; practicePage?: boolean } = {},
 ): Promise<StoplightHarness> {
-  const server = await TestServer.create({ ...options, https: options.https || options.notesExample });
+  const server = await TestServer.create({ ...options, https: options.https || options.practicePage });
   const extensionPath = resolveExtensionPath();
 
   if (!fs.existsSync(path.join(extensionPath, "manifest.json"))) {
@@ -293,7 +304,7 @@ export async function launchStoplightHarness(
   try {
     const context = await launchHarnessContext(profileDir, extensionPath, {
       ...options,
-      notesFixturePort: options.notesExample ? new URL(server.origin).port : undefined,
+      practicePort: options.practicePage ? new URL(server.origin).port : undefined,
     });
     launchedContext = context;
     let installedExtensionId: string | undefined;
@@ -360,7 +371,7 @@ export async function launchStoplightHarness(
 export async function launchHarnessContext(
   profileDir: string,
   extensionPath: string,
-  options: { installViaCdp?: boolean; notesFixturePort?: string } = {},
+  options: { installViaCdp?: boolean; practicePort?: string } = {},
 ): Promise<BrowserContext> {
   const browserExecutablePath = resolveBrowserExecutablePath();
   enableDeveloperMode(profileDir);
@@ -379,9 +390,9 @@ export async function launchHarnessContext(
         `--load-extension=${extensionPath}`,
       ]),
       "--enable-unsafe-extension-debugging",
-      ...(options.notesFixturePort ? [
+      ...(options.practicePort ? [
         "--no-proxy-server",
-        `--host-resolver-rules=MAP testyard.onrender.com 127.0.0.1:${options.notesFixturePort}`,
+        `--host-resolver-rules=MAP ${new URL(PRACTICE_PAGE).host} 127.0.0.1:${options.practicePort}`,
       ] : []),
     ],
   });

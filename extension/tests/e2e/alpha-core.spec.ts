@@ -7,6 +7,7 @@ import {
   holdReadsFromSidePanel,
   launchStoplightHarness,
   playAllFromSidePanel,
+  PRACTICE_PAGE,
   setTextAreaValue,
   spreadJson,
   startFixtureRequest,
@@ -282,30 +283,29 @@ test.describe("Alpha B3 exact request edits", () => {
 });
 
 for (const pointer of ["resting on Detach", "moved to Detach"]) {
-  test(`Notes walkthrough refreshes on its own and reloads immediately after Detach, with the pointer ${pointer}`, async ({}, testInfo) => {
-    const harness = await launchStoplightHarness(testInfo, { notesExample: true });
+  test(`Practice page walkthrough shows both sides and ends with Detach, with the pointer ${pointer}`, async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo, { practicePage: true });
     const { sidePanel, server } = harness;
     try {
       await sidePanel.setViewportSize({ width: 360, height: 785 });
       await sidePanel.getByText("Try an example edit", { exact: true }).click();
       const [targetPage] = await Promise.all([
         harness.context.waitForEvent("page"),
-        sidePanel.getByRole("link", { name: "TestYard Notes" }).click(),
+        sidePanel.getByRole("link", { name: "practice page" }).click(),
       ]);
-      const saved = targetPage.getByLabel("Saved note");
-      await expect(saved).toHaveText("No saved note");
+      await expect(targetPage.getByLabel("Title")).toHaveValue("Red light");
+      expect(targetPage.url()).toBe(PRACTICE_PAGE);
       await targetPage.bringToFront();
       await sidePanel.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
-      await armCurrentTabFromSidePanel(sidePanel, new URL(targetPage.url()).origin);
-      server.reset();
+      await expect(sidePanel.locator("#arm-target-url")).toHaveText(PRACTICE_PAGE);
+      await armCurrentTabFromSidePanel(sidePanel, PRACTICE_PAGE);
 
-      await targetPage.getByLabel("Title").fill("Red light");
       await targetPage.getByRole("button", { name: "Add note" }).click();
       await expect(sidePanel.locator("#phase-detail")).toContainText("Body payload");
-      // TestYard trims titles. Only the server reply contains the normalized value.
-      await sidePanel.getByLabel("Body payload").fill('{"title":"  Green light  "}');
-      await sidePanel.getByRole("checkbox", { name: "Show the saved title from TestYard’s POST reply" }).check();
+      // The escape is only in the request. The server's reply holds the plain title.
+      const edited = String.raw`{"title":"Green \u006cight"}`;
+      await sidePanel.getByLabel("Body payload").fill(edited);
+      await sidePanel.getByRole("checkbox", { name: "Show the received title from the practice page’s POST reply" }).check();
       expect(server.requestsSnapshot).toEqual([]);
       const detach = sidePanel.getByRole("button", { name: "Detach", exact: true });
       const point = await detach.evaluate((button) => {
@@ -320,28 +320,21 @@ for (const pointer of ["resting on Detach", "moved to Detach"]) {
       // Continue without repositioning the pointer. The editor disappears as
       // the user is reaching for Detach, and Chrome may clamp the scroll.
       await dispatchClick(sidePanel, "#continue-edited-button");
-      // Reads are not held, so TestYard refreshes its list on its own.
       await expect(sidePanel.locator(".detail-panel")).toBeHidden();
-      await expect(saved).toHaveText("Green light");
-      expect(server.requestsSnapshot).toMatchObject([{ method: "POST", body: '{"title":"  Green light  "}' }, { method: "GET" }]);
-      await expect(sidePanel.locator("#example-receipt")).toHaveText("TestYard saved “Green light” (POST /api/notes · HTTP 201).");
+      await expect(targetPage.locator("#sent")).toHaveText("Red light");
+      await expect(targetPage.locator("#received")).toHaveText("Green light");
+      expect(server.requestsSnapshot).toMatchObject([{ method: "POST", path: "/api/notes", body: edited }]);
+      await expect(sidePanel.locator("#example-receipt")).toHaveText("The practice page’s server received “Green light” (POST /api/notes · HTTP 201).");
       if (pointer === "resting on Detach") {
         expect(await detachUnderPointer()).toBe(true);
         await sidePanel.mouse.click(point.x, point.y);
       } else {
         await detach.click();
       }
-      await targetPage.reload();
-      await expect(saved).toHaveText("Green light");
       await expect(sidePanel.locator("#phase-detail")).toContainText("Interception stopped.");
       await expect(sidePanel.locator("#example-receipt")).toBeHidden();
       await expect(sidePanel.locator(".queue-item")).toHaveCount(0);
-
-      const arrivals = server.requestsSnapshot;
-      expect(arrivals.filter((item) => item.method === "POST")).toHaveLength(1);
-      const navigation = arrivals.findIndex((item) => item.path === "/practice/notes");
-      expect(navigation).toBeGreaterThan(0);
-      expect(arrivals.slice(navigation + 1)).toContainEqual(expect.objectContaining({ path: "/api/notes", method: "GET" }));
+      await server.expectRequestCountToRemain(1);
       await receipt(testInfo, harness);
     } finally {
       await harness.close();
