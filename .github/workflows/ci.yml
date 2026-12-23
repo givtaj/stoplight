@@ -1,8 +1,8 @@
 name: CI
 
 # Skip CI when a change touches no code: the build and tests only read
-# extension/, crates/, Cargo.toml and Cargo.lock (scripts/ is release
-# packaging, so it still triggers a run).
+# extension/, practice/, crates/, Cargo.toml and Cargo.lock (scripts/ is
+# release packaging, so it still triggers a run).
 on:
   push:
     branches:

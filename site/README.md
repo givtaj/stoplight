@@ -20,7 +20,7 @@ With the server running, use the Playwright dependency from the extension’s ex
 node site/check.cjs http://127.0.0.1:8000/
 ```
 
-These local checks exercise the two choices, custom and escaped titles, focus, touch, reduced motion, clipboard success and fallback, narrow layouts, link targets, and rendering with WebGL or canvas unavailable. The checks reject off-origin requests and report console and CSP errors. They do not install the extension or submit anything to TestYard.
+These local checks exercise the two choices, custom and escaped titles, focus, touch, reduced motion, clipboard success and fallback, narrow layouts, link targets, and rendering with WebGL or canvas unavailable. The checks reject off-origin requests and report console and CSP errors. They do not install the extension or submit anything to the [practice page](../practice/README.md).
 
 ## Assets and rendering
 

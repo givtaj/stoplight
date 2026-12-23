@@ -37,4 +37,4 @@ A header edit applies to the request you continue. If the server answers with a 
 
 Closing the panel clears its drafts and leaves interception active. Reopen it to handle the queue. **Detach** ends the session and can release held originals. To check a delivery, look for the result on the page or a receipt at the server. **Forwarded** in Stoplight means Chrome accepted the continue command. [How Stoplight handles request data](privacy/data-handling.md)
 
-In the TestYard Notes walkthrough, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. The queue displays the title returned by the notes API, and the page refreshes its list on its own. Versions up to 0.1.0-alpha.7 hold that refresh `GET`: choose **Continue Unchanged** for it.
+To see a delivery from both sides, [try it with a note](../README.md#try-it-with-a-note) on Stoplight’s practice page. The page shows the title it sent and the title its server received. From the first release after 0.1.0-alpha.7, you can also select **Show the received title from the practice page’s POST reply** before **Continue Edited** to see that title in the side panel.
