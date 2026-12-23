@@ -2,7 +2,7 @@
 
 [Website](https://stoplight.givtaj.workers.dev/) · [Case study](https://givtaj.github.io/projects/stoplight/)
 
-Pause an outgoing Fetch or XHR write, such as a `POST`, in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request.
+Pause an outgoing Fetch or XHR write, such as a `POST`, in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request. Holding only writes is the default from the first release after 0.1.0-alpha.7. Versions up to 0.1.0-alpha.7 hold reads (`GET` and `HEAD`) too.
 
 **[Add Stoplight to Chrome](https://chromewebstore.google.com/detail/stoplight/hmiegichaapkmpplleopipdbpdfafhpk)** · [Try it with a note](#try-it-with-a-note) · [Release notes](docs/release/release-status.md)
 
@@ -21,7 +21,7 @@ Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Deb
 2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows TestYard, then choose **Arm Current Tab**.
 3. Enter `Red light` in the website’s **Title** field and choose **Add note**. Stoplight holds the outgoing `POST /api/notes`.
 4. With the POST selected, change only its JSON `title` to `Green light`. You can select **Show the saved title from TestYard’s POST reply** to see what the server returns. Choose **Continue Edited**.
-5. TestYard now asks for its list with `GET /api/notes`. Stoplight lets reads go through, so the page displays the saved **Green light** note.
+5. TestYard now asks for its list with `GET /api/notes`. From the first release after 0.1.0-alpha.7, Stoplight lets reads go through, so the page displays the saved **Green light** note. Versions up to 0.1.0-alpha.7 hold that GET: choose **Continue Unchanged** for it.
 6. Choose **Detach** beside the debugger status and reload TestYard. The saved title still reads **Green light**. [Earlier alpha.4 Store-installed walkthrough](docs/release/release-status.md#first-chrome-web-store-release)
 
 To see both sides of an edit on your own machine, run the [local order demo](demo/README.md) and compare the form with the order the server received.
@@ -101,9 +101,9 @@ https://api.example.com
 
 Enter one origin per line: scheme, hostname and port when non-default, without a path or query string. Matching is exact; wildcards and automatic subdomain matching are not supported. For local apps, `http://localhost:3000` and `http://localhost:8080` are different origins, as are `localhost` and `127.0.0.1`.
 
-Chrome may send an `OPTIONS` request before a cross-origin API call. When the queue labels it **CORS preflight**, select it to see which method Chrome wants to send. Choose **Continue Unchanged**. If the server permits the method, look for the follow-up request in the queue and select it to inspect or edit its payload.
+Chrome may send an `OPTIONS` request before a cross-origin API call. When the queue labels it **CORS preflight**, select it to see which method Chrome wants to send. Choose **Continue Unchanged**. If the server permits the method, look for the follow-up request in the queue and select it to inspect or edit its payload. From the first release after 0.1.0-alpha.7, a read (`GET` or `HEAD`) that needs a preflight is held at its `OPTIONS` request. If the server permits it, the read then goes out at once unless **Also hold reads (GET, HEAD)** is on.
 
-If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. Reads (`GET` and `HEAD`) are not held unless **Also hold reads (GET, HEAD)** is on. Static images, scripts and stylesheets continue automatically. The [request support guide](docs/request-support.md) covers missing requests, editable payloads and inspect-only uploads.
+If no request appears, confirm that the intended tab is armed, the actual API origin is listed, and the page triggers a new Fetch/XHR request after arming. From the first release after 0.1.0-alpha.7, reads (`GET` and `HEAD`) are not held unless **Also hold reads (GET, HEAD)** is on at the bottom of the side panel. Static images, scripts and stylesheets continue automatically. The [request support guide](docs/request-support.md) covers missing requests, editable payloads and inspect-only uploads.
 
 ## Unpacked Alpha Updates, Recovery and Removal
 

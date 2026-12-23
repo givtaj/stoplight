@@ -18,9 +18,9 @@ Stoplight is designed for hands-on API debugging rather than automated rewriting
 - outgoing request editing only
 - no response editing
 - no saved presets or rewrite rules
-- requests a service worker sends on its own are not held, and the panel says when an allowlisted request went out without being held
+- requests a service worker sends on its own are not held, and the panel says when an allowlisted request that Stoplight would hold went out without being held
 
-The side panel shows the armed tab, the allowlist of origins that are eligible for interception, the paused queue, and a per-request editor for headers and body text. When you choose Play All, requests are released in the order they arrived.
+The side panel shows the armed tab, the allowlist of origins that are eligible for interception, the Also hold reads (GET, HEAD) setting, the paused queue, and a per-request editor for headers and body text. Reads to those origins are held only while that setting is on. When you choose Play All, requests are released in the order they arrived.
 
 ## Feature Highlights
 
@@ -29,7 +29,7 @@ The side panel shows the armed tab, the allowlist of origins that are eligible f
 - Edit headers and textual bodies for supported request types.
 - Continue one request or drain the queue with one action.
 - Compare the original body with your draft and restore it without losing header edits.
-- Keep captured requests in memory and save the session summary and origin preferences locally.
+- Keep captured requests in memory and save the session summary, origin preferences and the Also hold reads setting locally.
 
 ## Permission Explanation
 
@@ -37,11 +37,11 @@ Stoplight requests three permissions: `debugger`, `sidePanel` and `storage`. It 
 
 ### `debugger`
 
-Stoplight uses the Chrome Debugger API to attach to the explicitly armed tab and control request interception through the DevTools Protocol `Fetch` and `Network` domains. It also reads the URL and title of the tab it is about to arm from the Debugger API’s list of open pages (`chrome.debugger.getTargets()`). That lets the side panel show the website target, especially when the Stoplight panel itself has focus, and reject known unsupported Chrome pages and its own extension panel before attaching.
+Stoplight uses the Chrome Debugger API to attach to the explicitly armed tab and control request interception through the DevTools Protocol `Fetch` and `Network` domains. It also reads the URL and title of the tab it is about to arm from the Debugger API’s list of open pages and other debug targets, including workers and other extensions’ pages (`chrome.debugger.getTargets()`). That lets the side panel show the website target, especially when the Stoplight panel itself has focus, and reject known unsupported Chrome pages and its own extension panel before attaching.
 
 That permission is required because MV3 extensions cannot rely on blocking `webRequest` for this use case. The debugger permission lets Stoplight pause request-stage network traffic, inspect it, and continue it after edits are applied.
 
-Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Within that tab it asks pages to bypass their service worker until the session ends. On Chrome 125 or newer it can also hold requests from cross-site frames. Chrome returns the list of open pages as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
+Stoplight attaches only to the single tab the user arms, and only after the user arms that target. Within that tab it asks pages to bypass their service worker until the session ends. On Chrome 125 or newer it can also hold requests from cross-site frames. Chrome returns the list of open pages and other debug targets, including workers and other extensions’ pages, as a whole; Stoplight keeps the URL and title of the tab it is checking and discards the other entries without storing, showing or sending them. After the requested attachment and before interception is enabled, it reads that tab’s URL again and does not arm the tab if the URL changed or cannot be confirmed. Stoplight runs no code in the page and does not inspect other page content.
 
 Starting with alpha.5, selecting **Show the saved title from TestYard’s POST reply** during the Notes example allows Stoplight to read that creation response through the debugger. It displays the returned title in the panel for that session. [Data handling](../privacy/data-handling.md#network-behavior)
 
@@ -51,7 +51,7 @@ Required to present the paused-request queue and request editor in a persistent 
 
 ### `storage`
 
-Saves a short session summary and per-origin preferences. Captured requests and drafts stay in memory.
+Saves a short session summary, per-origin preferences and, starting with the first release after alpha.7, the **Also hold reads (GET, HEAD)** setting. Captured requests and drafts stay in memory.
 
 ## Screenshot upload order
 

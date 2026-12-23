@@ -1,16 +1,16 @@
 # Which requests can I edit?
 
-Stoplight holds outgoing Fetch and XMLHttpRequest (XHR) writes, such as `POST`, `PUT`, `PATCH` and `DELETE`, from one armed Chrome tab when the destination matches an origin in its allowlist. Reads (`GET` and `HEAD`) go out at once unless you turn on **Also hold reads (GET, HEAD)** under **Origin allowlist**. Stoplight shows a held request’s method and URL and lets you edit its headers. You can also edit the body when it is text that Chrome supplies in full. To see the receiving side, try the [local order demo](../demo/README.md).
+Stoplight holds outgoing Fetch and XMLHttpRequest (XHR) writes, such as `POST`, `PUT`, `PATCH` and `DELETE`, from one armed Chrome tab when the destination matches an origin in its allowlist. Reads (`GET` and `HEAD`) go out at once unless you turn on **Also hold reads (GET, HEAD)** at the bottom of the side panel. A read that needs a CORS preflight is held at its `OPTIONS` request first. Holding only writes is the default from the first release after 0.1.0-alpha.7. Versions up to 0.1.0-alpha.7 hold reads too. Stoplight shows a held request’s method and URL and lets you edit its headers. You can also edit the body when it is text that Chrome supplies in full. To see the receiving side, try the [local order demo](../demo/README.md).
 
 | What the page sends | What you can do in Stoplight | Example |
 | --- | --- | --- |
 | JSON, plain text, XML, GraphQL, NDJSON, YAML or a URL-encoded form | Edit **Body payload** or **Raw headers**, then **Continue Edited**. | In the local demo, change an order’s JSON status or a Unicode text value. |
-| A read: a `GET` or `HEAD` | It goes out at once, unchanged. To hold reads too, turn on **Also hold reads (GET, HEAD)**. | The list a page loads after a save. |
+| A read: a `GET` or `HEAD` | It goes out at once, unchanged. If it needs a CORS preflight, Stoplight holds the `OPTIONS` request first. To hold reads too, turn on **Also hold reads (GET, HEAD)**. | The list a page loads after a save. |
 | A bodyless request, such as a `DELETE`, or a `GET` while reads are held | Edit **Raw headers**, then **Continue Edited**. A header edit adds no body. | **Send bodyless GET** in the local demo. |
 | A multipart upload or a payload declared as binary | Inspect the available details. The body continues unchanged, and you can edit **Raw headers**. Chrome can omit the file preview. | **Send multipart form** or **Send binary payload** in the local demo. |
 | Text that is not valid UTF-8, such as a Latin-1 form | Stoplight labels it binary. The body continues unchanged, and you can edit **Raw headers**. | A form posted from a page that uses a legacy character set. [Byte-level tests](../extension/tests/e2e/request-fidelity.spec.ts) |
 | A truncated or unavailable body | Inspect the available preview. The body continues unchanged, and you can edit **Raw headers**. | A text upload over the 1 MiB preview limit. [Capture tests](../extension/tests/e2e/alpha-capture.spec.ts) |
-| A CORS preflight labeled in the queue | Choose **Continue Unchanged** for the browser’s permission check. If the server allows the indicated method, look for the actual request next. | The browser can send `OPTIONS` before a cross-origin JSON `POST`. [Verified example](release/alpha.2-verification.md#public-download-and-installation) |
+| A CORS preflight labeled in the queue | Choose **Continue Unchanged** for the browser’s permission check. If the server allows the indicated method, look for the actual request next. A `GET` or `HEAD` then goes out at once unless **Also hold reads (GET, HEAD)** is on. | The browser can send `OPTIONS` before a cross-origin JSON `POST`. [Verified example](release/alpha.2-verification.md#public-download-and-installation) |
 | Images, scripts or stylesheets loaded as page resources | Chrome loads them outside the queue. | **Load image, script and stylesheet** in the local demo. |
 
 Stoplight uses the declared content type to classify a payload. If the content type is missing, it uses the captured text to recognize JSON, XML and form data.
@@ -19,7 +19,7 @@ Stoplight uses the declared content type to classify a payload. If the content t
 
 Check **Arm target** and confirm the intended tab is armed. Trigger a fresh action on the page. Stoplight intercepts requests at send time, so earlier traffic and server responses are outside its scope.
 
-Reads (`GET` and `HEAD`) are not held unless **Also hold reads (GET, HEAD)** is on under **Origin allowlist**.
+From the first release after 0.1.0-alpha.7, reads (`GET` and `HEAD`) are not held unless **Also hold reads (GET, HEAD)** is on at the bottom of the side panel.
 
 Stoplight can hold requests from same-site frames and dedicated workers. Cross-site frames require Chrome 125 or newer. On older versions, Stoplight leaves those frames alone and shows a notice. While a tab is armed, its pages bypass their service worker, as DevTools’ **Bypass for network** does, so their requests can be held. A response the worker would have served from its cache comes from the server instead until you choose **Detach**. The same applies to API mocks a service worker provides, such as Mock Service Worker, and headers it adds. The panel says “Service workers are skipped until you detach” while this is in effect.
 
@@ -37,4 +37,4 @@ A header edit applies to the request you continue. If the server answers with a 
 
 Closing the panel clears its drafts and leaves interception active. Reopen it to handle the queue. **Detach** ends the session and can release held originals. To check a delivery, look for the result on the page or a receipt at the server. **Forwarded** in Stoplight means Chrome accepted the continue command. [How Stoplight handles request data](privacy/data-handling.md)
 
-In the TestYard Notes walkthrough, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. The queue displays the title returned by the notes API, and the page refreshes its list on its own.
+In the TestYard Notes walkthrough, select **Show the saved title from TestYard’s POST reply** before **Continue Edited**. The queue displays the title returned by the notes API, and the page refreshes its list on its own. Versions up to 0.1.0-alpha.7 hold that refresh `GET`: choose **Continue Unchanged** for it.
