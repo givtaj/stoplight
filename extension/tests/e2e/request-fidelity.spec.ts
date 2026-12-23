@@ -5,6 +5,7 @@ import {
   armCurrentTabFromSidePanel,
   continueUnchangedFromSidePanel,
   dispatchClick,
+  holdReadsFromSidePanel,
   launchStoplightHarness,
   setTextAreaValue,
   spreadJson,
@@ -62,6 +63,7 @@ test.describe("requests reach the server as the user left them", () => {
       const harness = await launchStoplightHarness(testInfo);
       try {
         const { server, sidePanel, targetPage } = harness;
+        if (method === "GET") await holdReadsFromSidePanel(sidePanel);
         await targetPage.bringToFront();
         await armCurrentTabFromSidePanel(sidePanel, server.origin);
         const request: FixtureRequest = {

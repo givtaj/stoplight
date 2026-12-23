@@ -4,6 +4,7 @@ import {
   armCurrentTabFromSidePanel,
   continueUnchangedFromSidePanel,
   dispatchClick,
+  holdReadsFromSidePanel,
   launchStoplightHarness,
   playAllFromSidePanel,
   setTextAreaValue,
@@ -89,6 +90,7 @@ test.describe("Alpha B2 target and origin boundaries", () => {
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { context, targetPage, sidePanel, server } = harness;
+      await holdReadsFromSidePanel(sidePanel);
       // chrome.tabs no longer shows addresses to the extension, so find the tab as it does.
       const original = await sidePanel.evaluate(async (url) => {
         const pages = await chrome.debugger.getTargets();
@@ -152,6 +154,7 @@ test.describe("Alpha B2 target and origin boundaries", () => {
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { targetPage, sidePanel, server } = harness;
+      await holdReadsFromSidePanel(sidePanel);
       const oldUrl = targetPage.url();
       const tabId = await sidePanel.evaluate(async (url) => {
         return (await chrome.debugger.getTargets()).find((page) => page.type === "page" && page.url === url)?.tabId;
@@ -234,6 +237,7 @@ test.describe("Alpha B3 exact request edits", () => {
       const harness = await launchStoplightHarness(testInfo, { https: transport === "fetch" });
       try {
         const { targetPage, sidePanel, server } = harness;
+        await holdReadsFromSidePanel(sidePanel);
         await armCurrentTabFromSidePanel(sidePanel, server.origin);
         const key = await startFixtureRequest(targetPage, { url: "/api/bodyless", transport, method: "GET", headers: { "x-stoplight-original": "unchanged" } });
         await expect(sidePanel.locator(".queue-item strong")).toHaveText("/api/bodyless");
@@ -277,8 +281,8 @@ test.describe("Alpha B3 exact request edits", () => {
   });
 });
 
-for (const refresh of ["released", "held"]) {
-  test(`Notes walkthrough reloads immediately after Detach with the refresh ${refresh}`, async ({}, testInfo) => {
+for (const pointer of ["resting on Detach", "moved to Detach"]) {
+  test(`Notes walkthrough refreshes on its own and reloads immediately after Detach, with the pointer ${pointer}`, async ({}, testInfo) => {
     const harness = await launchStoplightHarness(testInfo, { notesExample: true });
     const { sidePanel, server } = harness;
     try {
@@ -303,42 +307,33 @@ for (const refresh of ["released", "held"]) {
       await sidePanel.getByLabel("Body payload").fill('{"title":"  Green light  "}');
       await sidePanel.getByRole("checkbox", { name: "Show the saved title from TestYard’s POST reply" }).check();
       expect(server.requestsSnapshot).toEqual([]);
-      await sidePanel.getByRole("button", { name: "Continue Edited" }).click();
-      const phase = sidePanel.locator("#phase-detail");
-      await expect(phase).toContainText("GET /api/notes is held.");
-      await expect(phase).toContainText("Continue Unchanged");
+      const detach = sidePanel.getByRole("button", { name: "Detach", exact: true });
+      const point = await detach.evaluate((button) => {
+        window.scrollTo(0, 100);
+        const box = button.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, scrollY: window.scrollY };
+      });
+      expect(point.scrollY).toBeGreaterThan(0);
+      const detachUnderPointer = () => detach.evaluate((button, { x, y }) => button.contains(document.elementFromPoint(x, y)), point);
+      expect(await detachUnderPointer()).toBe(true);
+      if (pointer === "resting on Detach") await sidePanel.mouse.move(point.x, point.y);
+      // Continue without repositioning the pointer. The editor disappears as
+      // the user is reaching for Detach, and Chrome may clamp the scroll.
+      await dispatchClick(sidePanel, "#continue-edited-button");
+      // Reads are not held, so TestYard refreshes its list on its own.
+      await expect(sidePanel.locator(".detail-panel")).toBeHidden();
+      await expect(saved).toHaveText("Green light");
+      expect(server.requestsSnapshot).toMatchObject([{ method: "POST", body: '{"title":"  Green light  "}' }, { method: "GET" }]);
       await expect(sidePanel.locator("#example-receipt")).toHaveText("TestYard saved “Green light” (POST /api/notes · HTTP 201).");
-      expect(server.requestsSnapshot).toMatchObject([{ method: "POST", body: '{"title":"  Green light  "}' }]);
-      await expect(saved).toHaveText("No saved note");
-      await expect(targetPage.getByLabel("Title")).toHaveValue("Red light");
-
-      if (refresh === "released") {
-        const detach = sidePanel.getByRole("button", { name: "Detach", exact: true });
-        const point = await detach.evaluate((button) => {
-          window.scrollTo(0, 100);
-          const box = button.getBoundingClientRect();
-          return { x: box.x + box.width / 2, y: box.y + box.height / 2, scrollY: window.scrollY };
-        });
-        expect(point.scrollY).toBeGreaterThan(0);
-        const detachUnderPointer = () => detach.evaluate((button, { x, y }) => button.contains(document.elementFromPoint(x, y)), point);
-        expect(await detachUnderPointer()).toBe(true);
-        await sidePanel.mouse.move(point.x, point.y);
-        // Release without repositioning the pointer. The editor disappears as
-        // the user is reaching for Detach, and Chrome may clamp the scroll.
-        await dispatchClick(sidePanel, "#continue-unchanged-button");
-        await expect(sidePanel.locator(".detail-panel")).toBeHidden();
-        await expect(saved).toHaveText("Green light");
-        expect(server.requestsSnapshot.map((item) => item.method)).toEqual(["POST", "GET"]);
-        await expect(sidePanel.locator("#example-receipt")).toBeVisible();
-        await expect(sidePanel.locator("#example-receipt")).toContainText("TestYard saved “Green light”");
+      if (pointer === "resting on Detach") {
         expect(await detachUnderPointer()).toBe(true);
         await sidePanel.mouse.click(point.x, point.y);
       } else {
-        await sidePanel.getByRole("button", { name: "Detach", exact: true }).click();
+        await detach.click();
       }
       await targetPage.reload();
       await expect(saved).toHaveText("Green light");
-      await expect(phase).toContainText("Interception stopped.");
+      await expect(sidePanel.locator("#phase-detail")).toContainText("Interception stopped.");
       await expect(sidePanel.locator("#example-receipt")).toBeHidden();
       await expect(sidePanel.locator(".queue-item")).toHaveCount(0);
 

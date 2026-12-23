@@ -466,6 +466,19 @@ export async function setTextAreaValue(
   await editor.fill(value);
 }
 
+/**
+ * Turns on "Also hold reads (GET, HEAD)". Call it before arming: the worker
+ * handles the panel's messages in order, so it has the switch before any read.
+ */
+export async function holdReadsFromSidePanel(page: Page): Promise<void> {
+  // A CSS locator also finds the box while its disclosure is closed. A role locator does not.
+  const closedDisclosure = page.locator("details:not([open])").filter({ has: page.locator("#hold-reads") });
+  if (await closedDisclosure.count()) {
+    await closedDisclosure.locator("summary").click();
+  }
+  await page.getByRole("checkbox", { name: "Also hold reads (GET, HEAD)" }).check();
+}
+
 export async function armCurrentTabFromSidePanel(
   page: Page,
   expectedOrigin?: string,
