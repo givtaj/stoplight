@@ -41,6 +41,6 @@ What Stoplight does not do, from the same code and the manifest: it runs no code
 
 ## Scope
 
-In scope: the extension in `extension/` and the Rust crates in `crates/`. Examples: a way to make Stoplight act on a tab you did not arm, to leak captured requests, to let a web page drive the debugger, or to run script through the extension pages.
+In scope: the extension in `extension/`, the Rust crates in `crates/` and the practice page in `practice/`. Examples: a way to make Stoplight act on a tab you did not arm, to leak captured requests, to let a web page drive the debugger, or to run script through the extension pages.
 
-Out of scope: problems in Chrome itself, and in the websites you debug with Stoplight.
+Out of scope: problems in Chrome itself, and in other websites you debug with Stoplight.
