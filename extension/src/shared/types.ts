@@ -191,6 +191,8 @@ export type SessionEvent =
 
 export interface StoplightPreferences {
   allowlistsByOrigin: Record<string, string[]>;
+  /** "Also hold reads (GET, HEAD)". Missing, as saved before the switch existed, means off. */
+  holdReads?: boolean;
 }
 
 export type PanelCommand =
@@ -206,7 +208,8 @@ export type PanelCommand =
       confirmExample?: boolean;
     }
   | { type: "continueAll" }
-  | { type: "updateAllowlist"; origins: string[]; siteOrigin?: string | null };
+  | { type: "updateAllowlist"; origins: string[]; siteOrigin?: string | null }
+  | { type: "setHoldReads"; holdReads: boolean };
 
 /** Why a request to an allowlisted origin went out without being held. */
 export type UnheldReason = "serviceWorker" | "notIntercepted";
@@ -234,6 +237,7 @@ export const EMPTY_INTERCEPTION_NOTICE: InterceptionNotice = {
 export type WorkerEvent =
   | { type: "state"; state: SessionState }
   | { type: "interception"; notice: InterceptionNotice }
+  | { type: "holdReads"; holdReads: boolean }
   | { type: "exampleReceipt"; requestId: string; tabId: number; title: string | null }
   | { type: "error"; message: string };
 

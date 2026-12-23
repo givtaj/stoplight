@@ -1304,6 +1304,7 @@ describe("StoplightController", () => {
     const controller = makeController();
     await controller.hydrate();
     await controller.armActiveTab();
+    await controller.handleCommand({ type: "setHoldReads", holdReads: true });
     const event = pausedRequest("one");
     event.request.postData = data;
     event.request.hasPostData = hasBody;
@@ -1506,6 +1507,7 @@ describe("StoplightController", () => {
       "keeps a bodyless %s editable and sends a header edit without a body",
       async (method) => {
         const { controller, errors } = await armed();
+        await controller.handleCommand({ type: "setHoldReads", holdReads: true });
         await controller.handleDebuggerEvent(source, "Fetch.requestPaused", bodyless("5", method));
         const [held] = controller.getState().queue;
         expect(held.body).toMatchObject({ kind: "empty", text: "", editable: true, captureStatus: "complete" });
@@ -2163,7 +2165,7 @@ describe("StoplightController", () => {
     it("starts each session with a clean notice", async () => {
       const { controller, latest } = await armedWithNotices();
       await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
-        requestId: "n1", type: "XHR", request: { url: "https://example.com/api/a", method: "GET" },
+        requestId: "n1", type: "XHR", request: { url: "https://example.com/api/a", method: "POST" },
       });
       await controller.handleDebuggerEvent(page, "Network.responseReceived", { requestId: "n1", type: "XHR", response: {} });
       expect(latest().unheldCount).toBe(1);

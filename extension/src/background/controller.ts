@@ -185,6 +185,7 @@ export class StoplightController {
     }
     listener({ type: "state", state: this.state });
     listener({ type: "interception", notice: this.interceptionNotice });
+    listener({ type: "holdReads", holdReads: this.preferences.holdReads === true });
     return () => {
       this.subscribers.delete(listener);
       if (!this.subscribers.size && this.stopWatchingActiveTab) {
@@ -265,6 +266,9 @@ export class StoplightController {
         return;
       case "updateAllowlist":
         await this.updateAllowlist(command.origins, command.siteOrigin);
+        return;
+      case "setHoldReads":
+        await this.setHoldReads(command.holdReads);
         return;
     }
   }
@@ -600,6 +604,15 @@ export class StoplightController {
           : [],
       timestampMs: this.now(),
     });
+  }
+
+  /** Applies to requests paused from now on. Requests already in the queue stay there. */
+  async setHoldReads(holdReads: boolean): Promise<void> {
+    this.preferences.holdReads = holdReads;
+    for (const subscriber of this.subscribers) {
+      subscriber({ type: "holdReads", holdReads });
+    }
+    await this.persistPreferences();
   }
 
   async continueRequest(
@@ -1135,12 +1148,12 @@ export class StoplightController {
     if (method === "Network.requestWillBeSent") {
       const url = typeof event.request?.url === "string" ? event.request.url : "";
       const origin = /^https?:/i.test(url) ? getOrigin(url) : null;
+      const requestMethod = typeof event.request?.method === "string" ? event.request.method : "GET";
+      // A read let through on purpose is not watched, whichever event Chrome sends first.
       if ((event.type === "Fetch" || event.type === "XHR") && origin && this.state.originAllowlist.includes(origin)
-        && this.holdsSession(session) && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
-        this.watchedRequests.set(key, {
-          method: typeof event.request?.method === "string" ? event.request.method : "GET",
-          url,
-        });
+        && this.holdsMethod(requestMethod) && this.holdsSession(session)
+        && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
+        this.watchedRequests.set(key, { method: requestMethod, url });
       } else {
         this.watchedRequests.delete(key);
       }
@@ -1171,6 +1184,15 @@ export class StoplightController {
 
   private holdsSession(session: DebuggerTarget): boolean {
     return this.holdingSessions.has(session.sessionId ?? "");
+  }
+
+  /**
+   * Reads (GET, HEAD) are held only while "Also hold reads" is on. Chrome's Fetch
+   * patterns cannot filter by method, so Chrome still pauses a read and Stoplight
+   * continues it at once, unchanged. A CORS preflight (OPTIONS) is always held.
+   */
+  private holdsMethod(method: string): boolean {
+    return this.preferences.holdReads === true || (method !== "GET" && method !== "HEAD");
   }
 
   private markUnavailable(kind: InterceptionNotice["unavailable"][number]): void {
@@ -1223,7 +1245,7 @@ export class StoplightController {
       return false;
     }
 
-    return this.state.originAllowlist.includes(origin);
+    return this.state.originAllowlist.includes(origin) && this.holdsMethod(paused.request.method);
   }
 
   private toSession(source: chrome.debugger.Debuggee): DebuggerTarget {
