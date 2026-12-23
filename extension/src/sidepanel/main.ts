@@ -695,8 +695,8 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
-  refs.restoreBodyButton.disabled = !canEditBody(request)
-    || normalizeNewlines(formatJsonBody(request.body)) === refs.bodyEditor.value;
+  const bodyChanged = normalizeNewlines(formatJsonBody(request.body)) !== refs.bodyEditor.value;
+  refs.restoreBodyButton.disabled = !canEditBody(request) || !bodyChanged;
   refs.continueEditedButton.disabled = !canContinueEdited(request);
   const highlightEdit = Boolean(diff?.hasChanges) && !refs.continueEditedButton.disabled;
   const highlightOriginal = diff !== null && !diff.hasChanges;
@@ -704,17 +704,16 @@ function renderDiff(request: RequestRecord): void {
   refs.continueEditedButton.classList.toggle("secondary", !highlightEdit);
   refs.continueUnchangedButton.classList.toggle("primary", highlightOriginal);
   refs.continueUnchangedButton.classList.toggle("secondary", !highlightOriginal);
-  if (!wasmApi) {
-    refs.diffSummary.textContent = "WASM core is still loading.";
-    return;
-  }
-
-  // A draft with no diff, such as one with a header line that has no colon, is an edit too.
+  // Without a diff, such as after a header line with no colon, the text itself decides.
   const draft = ensureDraft(request);
-  const edited = diff?.hasChanges ?? true;
+  const edited = diff?.hasChanges ?? (bodyChanged || draft.headerText !== request.headerText);
   if (draft.edited !== edited) {
     draft.edited = edited;
     renderQueue();
+  }
+  if (!wasmApi) {
+    refs.diffSummary.textContent = "WASM core is still loading.";
+    return;
   }
   refs.diffSummary.classList.toggle("changed", Boolean(diff?.hasChanges));
   refs.diffSummary.textContent = diff?.summary ?? "Could not compute the request diff.";

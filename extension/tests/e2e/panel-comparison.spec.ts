@@ -121,6 +121,31 @@ test("the queue marks every request with an edited draft until the edit is undon
   }
 });
 
+test("a request the panel cannot compare counts as edited only after an edit", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    // A page may send a control character in a header value, but the panel cannot read such a header back.
+    await startFixtureRequest(targetPage, {
+      url: "/api/control",
+      headers: { "content-type": "text/plain", "x-control": "a\u0001b" },
+      body: "original",
+    });
+    const kind = sidePanel.locator(".queue-item .kind");
+    const body = sidePanel.locator("#body-editor");
+    await expect(body).toHaveValue("original");
+    await expect(sidePanel.locator("#diff-summary")).toHaveText("Could not compute the request diff.");
+    await expect(kind).toHaveText("text");
+    await body.fill("draft");
+    await expect(kind).toHaveText("Edited");
+    await body.fill("original");
+    await expect(kind).toHaveText("text");
+  } finally {
+    await harness.close();
+  }
+});
+
 test("the keyboard reaches and selects a body that cannot be edited, and typing leaves it alone", async ({}, testInfo) => {
   const harness = await launchStoplightHarness(testInfo);
   try {
