@@ -520,7 +520,8 @@ export class StoplightController {
 
     const paused = params as PausedRequestEvent;
     const session = this.toSession(source);
-    if (paused.networkId && this.watchedRequests.has(networkKey(session, paused.networkId))) {
+    // A redirect keeps the network id, so the method tells its GET from the POST before it.
+    if (paused.networkId && this.watchedRequests.get(networkKey(session, paused.networkId))?.method === paused.request.method) {
       this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
     } else if (paused.networkId && this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
       // Chrome can report the pause before Network.requestWillBeSent.
@@ -1139,6 +1140,7 @@ export class StoplightController {
       requestId?: unknown;
       type?: unknown;
       request?: { url?: unknown; method?: unknown };
+      redirectResponse?: { fromServiceWorker?: unknown };
       response?: { fromServiceWorker?: unknown };
     } | null;
     if (typeof event?.requestId !== "string") {
@@ -1146,6 +1148,11 @@ export class StoplightController {
     }
     const key = networkKey(session, event.requestId);
     if (method === "Network.requestWillBeSent") {
+      if (event.redirectResponse) {
+        // The request that was redirected gets no other response. Its pause stays
+        // noted, because Chrome may already have paused the next request.
+        this.reportIfUnheld(key, event.redirectResponse);
+      }
       const url = typeof event.request?.url === "string" ? event.request.url : "";
       const origin = /^https?:/i.test(url) ? getOrigin(url) : null;
       const requestMethod = typeof event.request?.method === "string" ? event.request.method : "GET";
@@ -1160,26 +1167,31 @@ export class StoplightController {
       return;
     }
     if (method === "Network.responseReceived") {
-      const watched = this.watchedRequests.get(key);
+      this.reportIfUnheld(key, event.response);
       this.watchedRequests.delete(key);
-      const wasPaused = this.pausedNetworkKeys.delete(key);
-      if (watched && !wasPaused) {
-        this.interceptionNotice = {
-          ...this.interceptionNotice,
-          unheldCount: this.interceptionNotice.unheldCount + 1,
-          lastUnheld: {
-            ...watched,
-            reason: event.response?.fromServiceWorker === true ? "serviceWorker" : "notIntercepted",
-          },
-        };
-        this.emitInterceptionNotice();
-      }
+      this.pausedNetworkKeys.delete(key);
       return;
     }
     if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
       this.watchedRequests.delete(key);
       this.pausedNetworkKeys.delete(key);
     }
+  }
+
+  private reportIfUnheld(key: string, response?: { fromServiceWorker?: unknown }): void {
+    const watched = this.watchedRequests.get(key);
+    if (!watched || this.pausedNetworkKeys.has(key)) {
+      return;
+    }
+    this.interceptionNotice = {
+      ...this.interceptionNotice,
+      unheldCount: this.interceptionNotice.unheldCount + 1,
+      lastUnheld: {
+        ...watched,
+        reason: response?.fromServiceWorker === true ? "serviceWorker" : "notIntercepted",
+      },
+    };
+    this.emitInterceptionNotice();
   }
 
   private holdsSession(session: DebuggerTarget): boolean {
