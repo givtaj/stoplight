@@ -6,6 +6,8 @@ Please do not put details of a security problem in a public issue. Use GitHub's 
 
 In the report, put the Stoplight version (shown on the extension's Details page in `chrome://extensions` and in `manifest.json`), your Chrome version and the steps to reproduce.
 
+You will get a reply within 7 days.
+
 ## Supported versions
 
 Stoplight is a developer alpha. Only the latest release receives fixes.
