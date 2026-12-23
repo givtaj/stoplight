@@ -148,6 +148,7 @@ export class StoplightController {
   private readonly continuingRequests = new Map<string, number>();
   private pauseQueue: Promise<void> = Promise.resolve();
   private stateWrite: Promise<void> = Promise.resolve();
+  private preferencesWrite: Promise<void> = Promise.resolve();
   private persistedSnapshot: string | null = null;
   private sessionGeneration = 0;
   private detachIntent?: { tabId: number; reason: string };
@@ -607,13 +608,17 @@ export class StoplightController {
     });
   }
 
-  /** Applies to requests paused from now on. Requests already in the queue stay there. */
+  /** Once saved, applies to requests paused from then on. Requests already in the queue stay there. */
   async setHoldReads(holdReads: boolean): Promise<void> {
-    this.preferences.holdReads = holdReads;
-    for (const subscriber of this.subscribers) {
-      subscriber({ type: "holdReads", holdReads });
+    try {
+      await this.persistPreferences({ holdReads });
+    } catch (error) {
+      this.emitError(`Could not save Also hold reads: ${toErrorMessage(error)}. The setting has not changed.`);
     }
-    await this.persistPreferences();
+    // After a failed save this puts the panel's box back.
+    for (const subscriber of this.subscribers) {
+      subscriber({ type: "holdReads", holdReads: this.preferences.holdReads === true });
+    }
   }
 
   async continueRequest(
@@ -1538,10 +1543,15 @@ export class StoplightController {
     }
   }
 
-  private async persistPreferences(): Promise<void> {
-    await this.deps.localStorage.set({
-      [PREFERENCES_STORAGE_KEY]: this.preferences,
+  /** Applies the change only once it is saved. One write at a time, so none saves over another. */
+  private async persistPreferences(change: Partial<StoplightPreferences> = {}): Promise<void> {
+    const write = this.preferencesWrite.catch(() => undefined).then(async () => {
+      const preferences = { ...this.preferences, ...change };
+      await this.deps.localStorage.set({ [PREFERENCES_STORAGE_KEY]: preferences });
+      this.preferences = preferences;
     });
+    this.preferencesWrite = write;
+    await write;
   }
 
   private emitState(): void {
