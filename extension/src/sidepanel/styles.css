@@ -172,9 +172,9 @@ summary:hover { color: var(--mint); }
 .example-guide ol { margin: 0; padding: 3px 4px 8px 22px; font-size: 13px; }
 .example-guide li + li { margin-top: 8px; }
 .example-guide code { font: 12px/1.45 var(--mono); color: var(--text); }
-.example-confirm { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 13px; }
+.example-confirm, .hold-reads { display: flex; align-items: center; gap: 6px; margin-top: 7px; font-size: 13px; }
 .example-confirm input, .hold-reads input { accent-color: var(--mint); }
-.hold-reads { display: flex; align-items: center; gap: 6px; }
+.hold-reads { margin-inline: 4px; }
 
 /* Held requests */
 .workspace { display: grid; gap: var(--gap); margin-top: var(--gap); align-items: start; }

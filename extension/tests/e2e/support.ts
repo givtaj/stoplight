@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 
+import { PREFERENCES_STORAGE_KEY, type StoplightPreferences } from "../../src/shared/types";
+
 export type CapturedRequest = {
   method: string;
   path: string;
@@ -466,17 +468,13 @@ export async function setTextAreaValue(
   await editor.fill(value);
 }
 
-/**
- * Turns on "Also hold reads (GET, HEAD)". Call it before arming: the worker
- * handles the panel's messages in order, so it has the switch before any read.
- */
+/** Turns on "Also hold reads (GET, HEAD)" and waits until it is saved, because it applies only then. */
 export async function holdReadsFromSidePanel(page: Page): Promise<void> {
-  // A CSS locator also finds the box while its disclosure is closed. A role locator does not.
-  const closedDisclosure = page.locator("details:not([open])").filter({ has: page.locator("#hold-reads") });
-  if (await closedDisclosure.count()) {
-    await closedDisclosure.locator("summary").click();
-  }
   await page.getByRole("checkbox", { name: "Also hold reads (GET, HEAD)" }).check();
+  await expect.poll(() => page.evaluate(async (key) => {
+    const stored = (await chrome.storage.local.get(key))[key] as StoplightPreferences | undefined;
+    return stored?.holdReads;
+  }, PREFERENCES_STORAGE_KEY)).toBe(true);
 }
 
 export async function armCurrentTabFromSidePanel(

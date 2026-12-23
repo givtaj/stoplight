@@ -92,7 +92,6 @@ appRoot.innerHTML = `
           <p id="allowlist-help" class="hint">Enter one origin per line. Include the API origin if it differs from the page.</p>
           <p id="allowlist-site" class="hint"></p>
           <button id="save-allowlist-button" class="button secondary">Save Allowlist</button>
-          <label class="hold-reads"><input id="hold-reads" type="checkbox"> Also hold reads (GET, HEAD)</label>
         </div>
       </details>
     </section>
@@ -169,6 +168,7 @@ appRoot.innerHTML = `
         <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue and the refreshed list on the website, then choose <strong>Detach</strong>.</li>
       </ol>
     </details>
+    <label class="hold-reads"><input id="hold-reads" type="checkbox"> Also hold reads (GET, HEAD)</label>
   </div>
 `;
 
@@ -593,8 +593,11 @@ function renderDetail(): void {
   refs.detailPanel.hidden = !request;
   const preflightMethod = request && corsPreflightMethod(request);
   refs.preflightHint.hidden = !preflightMethod;
+  const afterPreflight = preflightMethod === "GET" || preflightMethod === "HEAD"
+    ? `the ${preflightMethod} goes out at once unless Also hold reads is on.`
+    : "look for that request in the queue.";
   refs.preflightHint.textContent = preflightMethod
-    ? `CORS preflight. Choose Continue Unchanged to check whether the server allows ${preflightMethod}. If it does, look for that request in the queue.`
+    ? `CORS preflight. Choose Continue Unchanged to check whether the server allows ${preflightMethod}. If it does, ${afterPreflight}`
     : "";
   if (!request) {
     refs.detailTitle.textContent = "Select a paused request";
