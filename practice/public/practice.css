@@ -1,0 +1,37 @@
+/* The colors are those of the Stoplight website. */
+:root {
+  color-scheme: dark;
+  --text: #faf9fc;
+  --muted: #b7b6c1;
+  --rule: #ffffff21;
+  --red: #ff8983;
+  --green: #88ebbd;
+  font: 400 100%/1.5 system-ui, sans-serif;
+  color: var(--text);
+  background: #09090c;
+}
+* { box-sizing: border-box; }
+body, h1, p, dl, dd { margin: 0; }
+main { width: min(34rem, 100% - 2.5rem); margin-inline: auto; padding-block: clamp(2rem, 10vh, 6rem); display: grid; gap: 1.5rem; }
+h1 { display: flex; align-items: center; gap: .3em; font-size: 1.6rem; line-height: 1.2; letter-spacing: -.03em; }
+p { color: var(--muted); }
+form { display: grid; gap: .5rem; padding: 1.25rem; border: 1px solid var(--rule); border-radius: 1rem; background: #101013; }
+label, dt { font-size: .9rem; font-weight: 600; }
+input, button { min-height: 44px; font: inherit; border-radius: .6rem; }
+input { padding-inline: .75rem; border: 1px solid #686873; background: none; color: inherit; }
+button { margin-top: .5rem; border: 0; font-weight: 650; background: var(--text); color: #0c0c10; cursor: pointer; }
+button:hover { background: #e0dfe5; }
+button[aria-disabled="true"] { background: #242429; color: var(--muted); cursor: default; }
+:focus-visible { outline: 3px solid #ffc978; outline-offset: 3px; }
+[role="status"] { display: grid; gap: 1rem; }
+#message { color: var(--text); }
+dl { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+dl[hidden] { display: none; }
+dl div { padding: 1rem; border: 1px solid var(--rule); border-radius: 1rem; }
+dt { color: var(--muted); }
+dd { font-size: 1.25rem; overflow-wrap: anywhere; }
+#sent { color: var(--red); }
+#received { color: var(--green); }
+.about { font-size: .9rem; }
+a { color: var(--green); }
+@media (max-width: 26rem) { dl { grid-template-columns: 1fr; } }

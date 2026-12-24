@@ -153,7 +153,7 @@ appRoot.innerHTML = `
           <p id="diff-summary" class="diff-summary">No request selected.</p>
           <label id="example-confirm-label" class="example-confirm" hidden>
             <input id="example-confirm" type="checkbox">
-            Show the saved title from TestYard’s POST reply
+            Show the received title from the practice page’s POST reply
           </label>
         </div>
         <div class="detail-actions">
@@ -165,9 +165,9 @@ appRoot.innerHTML = `
     <details class="disclosure example-guide">
       <summary>Try an example edit</summary>
       <ol>
-        <li>Open <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">TestYard Notes</a>. Choose <strong>Quick login (demo account)</strong> if prompted. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
-        <li>On the website, type <code>Red light</code> in <strong>Title</strong> and choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only the title to <code>Green light</code>.</li>
-        <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue and the refreshed list on the website, then choose <strong>Detach</strong>.</li>
+        <li>Open the <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">practice page</a>. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
+        <li>On the page, choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only <code>Red light</code> to <code>Green light</code>.</li>
+        <li>Choose <strong>Continue Edited</strong>. The page shows what it sent and what the server received. Then choose <strong>Detach</strong>.</li>
       </ol>
     </details>
     <label class="hold-reads"><input id="hold-reads" type="checkbox"> Also hold reads (GET, HEAD)</label>
@@ -293,7 +293,7 @@ refs.continueEditedButton.addEventListener("click", (event) => {
   const confirmExample = refs.exampleConfirm.checked && confirmableRequestId === request.id;
   if (confirmExample && state.tabId !== null) {
     expectedReceipt = { requestId: request.id, tabId: state.tabId };
-    refs.exampleReceipt.textContent = "Waiting for TestYard’s reply to the note POST…";
+    refs.exampleReceipt.textContent = "Waiting for the practice page’s reply to the note POST…";
     refs.exampleReceipt.hidden = false;
   }
   send({
@@ -418,8 +418,8 @@ function connectPort(): void {
       if (event.type === "exampleReceipt") {
         if (expectedReceipt?.requestId === event.requestId && expectedReceipt.tabId === event.tabId) {
           refs.exampleReceipt.textContent = event.title === null
-            ? "Saved title unavailable. Check the result on TestYard. If a refresh GET is held, choose Continue Unchanged."
-            : `TestYard saved “${event.title}” (POST /api/notes · HTTP 201).`;
+            ? "Received title unavailable. Check the result on the practice page."
+            : `The practice page’s server received “${event.title}” (POST /api/notes · HTTP 201).`;
         }
         return;
       }
@@ -769,7 +769,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     }
     if (isExampleNote(state.tabUrl, selectedRequest)) {
       return diff.hasChanges
-        ? { label: "edited, held", detail: "Select Show the saved title, then choose Continue Edited to see TestYard’s reply here.", tone: "warn" }
+        ? { label: "edited, held", detail: "Choose Continue Edited, then look at the practice page.", tone: "warn" }
         : { label: "held", detail: "Change the title from Red light to Green light in Body payload below.", tone: "warn" };
     }
     if (diff.hasChanges) {

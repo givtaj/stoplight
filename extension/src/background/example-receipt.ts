@@ -97,7 +97,7 @@ export class ExampleReceipt {
       const json = reply.base64Encoded
         ? new TextDecoder().decode(Uint8Array.from(atob(reply.body), (byte) => byte.charCodeAt(0)))
         : reply.body;
-      const title: unknown = JSON.parse(json)?.data?.title;
+      const title: unknown = JSON.parse(json)?.title;
       this.finish(typeof title === "string" && title.trim().length > 0 && title.length <= 100 ? title : null);
     } catch {
       this.finish(null);
