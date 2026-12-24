@@ -455,7 +455,9 @@ export function spreadJson(text: string): string {
   return JSON.stringify(JSON.parse(text), null, 2);
 }
 
+/** Clicks by script. On a button that is off such a click does nothing, so this waits until the button is on. */
 export async function dispatchClick(page: Page, selector: string): Promise<void> {
+  await expect(page.locator(selector)).toBeEnabled();
   await page.evaluate((sel) => {
     const element = document.querySelector(sel);
     if (!(element instanceof HTMLElement)) {
