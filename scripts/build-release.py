@@ -84,7 +84,7 @@ def main():
             found = re.search(r"\d\S*", output).group()
             if found != needed:
                 stop(f"{tool} is {found}, and this build needs {needed}.")
-        # Rust without its source, or another wasm-opt, gives another WASM and no warning.
+        # Rust without its source, or another wasm-opt, can give another WASM and no warning.
         sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=extension, text=True).strip()
         if not Path(sysroot, "lib/rustlib/src/rust/library").is_dir():
             stop("Rust's own source is missing. Install it with `rustup component add rust-src`.")
