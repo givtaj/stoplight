@@ -278,8 +278,8 @@ describe("StoplightController", () => {
   }
 
   describe("the optional Notes example receipt", () => {
-    const origin = "https://testyard.onrender.com";
-    const pageUrl = origin + "/practice/notes";
+    const origin = "https://stoplight-practice.givtaj.workers.dev";
+    const pageUrl = origin + "/";
     const apiUrl = origin + "/api/notes";
     const source = { tabId: 12 };
     const fetchId = "paused-note";
@@ -344,8 +344,7 @@ describe("StoplightController", () => {
       const sessionWrite = vi.spyOn(sessionStorage, "set");
       const preferenceWrite = vi.spyOn(localStorage, "set");
       const body = JSON.stringify({
-        success: true, status: 201, message: "Note created",
-        data: { id: 5, title: "Green light", category: "Home", description: "private response field" },
+        id: 5, title: "Green light", category: "Home", description: "private response field",
       });
       debuggerApi.sendCommand.mockResolvedValue({ body, base64Encoded: false });
       await finishResponse(controller, "other-request");
@@ -365,9 +364,9 @@ describe("StoplightController", () => {
 
     it.each([
       { description: "opt-out", confirmExample: false },
-      { description: "different site", page: "https://example.com/practice/notes" },
-      { description: "another TestYard page", page: origin + "/practice/auth" },
-      { description: "navigation before continuing", pageAtContinue: origin + "/practice/auth" },
+      { description: "different site", page: "https://example.com/" },
+      { description: "another page of the practice site", page: origin + "/other" },
+      { description: "navigation before continuing", pageAtContinue: origin + "/other" },
       { description: "different API origin", endpoint: "https://example.com/api/notes" },
       { description: "another API route", endpoint: origin + "/api/auth/login" },
       { description: "ordinary note", originalTitle: "My own note" },
@@ -409,7 +408,7 @@ describe("StoplightController", () => {
     ])("reports an unavailable receipt for a %s returned title", async (_label, title) => {
       const { controller, receipts, close } = await sendNote();
       debuggerApi.sendCommand.mockResolvedValue({
-        body: JSON.stringify({ success: true, data: { title, description: "private response field" } }),
+        body: JSON.stringify({ title, description: "private response field" }),
         base64Encoded: false,
       });
       await finishResponse(controller);
@@ -425,7 +424,7 @@ describe("StoplightController", () => {
               await finishResponse(controller);
               expect(responseReads()).toHaveLength(0);
             } else if (method === "Network.getResponseBody") {
-              return { body: JSON.stringify({ data: { title: "Green light" } }), base64Encoded: false };
+              return { body: JSON.stringify({ title: "Green light" }), base64Encoded: false };
             }
           });
         },
@@ -445,7 +444,7 @@ describe("StoplightController", () => {
       const reading = finishResponse(controller);
       await vi.waitFor(() => expect(responseReads()).toHaveLength(1));
       await controller.detach("canceled_by_user");
-      pendingRead.resolve({ body: JSON.stringify({ data: { title: "Green light" } }), base64Encoded: false });
+      pendingRead.resolve({ body: JSON.stringify({ title: "Green light" }), base64Encoded: false });
       await reading;
       expect(receipts).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Green light" }));
       close();

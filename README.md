@@ -17,12 +17,14 @@ Chrome shows a debugger notice when you arm a tab. Stoplight uses Chrome’s Deb
 
 ## Try it with a note
 
-1. Open [TestYard Notes](https://testyard.onrender.com/practice/notes) and choose **Quick login (demo account)** if prompted.
-2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows TestYard, then choose **Arm Current Tab**.
-3. Enter `Red light` in the website’s **Title** field and choose **Add note**. Stoplight holds the outgoing `POST /api/notes`.
-4. With the POST selected, change only its JSON `title` to `Green light`. You can select **Show the saved title from TestYard’s POST reply** to see what the server returns. Choose **Continue Edited**.
-5. TestYard now asks for its list with `GET /api/notes`. From the first release after 0.1.0-alpha.7, Stoplight lets reads go through, so the page displays the saved **Green light** note. Versions up to 0.1.0-alpha.7 hold that GET: choose **Continue Unchanged** for it.
-6. Choose **Detach** beside the debugger status and reload TestYard. The saved title still reads **Green light**. [Earlier alpha.4 Store-installed walkthrough](docs/release/release-status.md#first-chrome-web-store-release)
+1. Open the [practice page](https://stoplight-practice.givtaj.workers.dev/).
+2. Open Stoplight from Chrome’s Extensions menu. Check that **Arm Target** shows the practice page, then choose **Arm Current Tab**.
+3. On the page, choose **Add note**. Stoplight holds the outgoing `POST /api/notes`, and the page says that it is waiting.
+4. In Stoplight’s **Body payload**, change only `Red light` to `Green light`. Choose **Continue Edited**.
+5. The page shows both sides: it sent `Red light`, and the server received `Green light`.
+6. Choose **Detach** beside the debugger status.
+
+The pictures above show an [earlier run with alpha.4](docs/release/release-status.md#first-chrome-web-store-release) on another site, TestYard Notes.
 
 To see both sides of an edit on your own machine, run the [local order demo](demo/README.md) and compare the form with the order the server received.
 

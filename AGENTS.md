@@ -8,6 +8,7 @@ Stoplight is a Chrome extension that holds a tab's outgoing Fetch and XHR writes
 - `extension/src/sidepanel/`: the side panel UI.
 - `extension/public/manifest.json`: the extension manifest.
 - `crates/core`, `crates/wasm`: Rust workspace (`Cargo.toml` at the root).
+- `practice/`: the practice page for the first walkthrough, with its own Cloudflare Worker. The unit and browser tests run its real files.
 - `docs/`: release, privacy and store notes.
 
 ## Commands

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09090c">
+  <title>Stoplight practice page</title>
+  <meta name="description" content="Send a practice note, hold it with Stoplight and change its title before the server receives it.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="stoplight.png">
+  <link rel="stylesheet" href="practice.css">
+  <script defer src="practice.js"></script>
+</head>
+<body>
+  <main>
+    <h1><img src="stoplight.png" width="34" height="34" alt="">Stoplight practice page</h1>
+    <p>Arm this tab in Stoplight, then add the note. Change its title while Stoplight holds it.</p>
+    <form>
+      <label for="title">Title</label>
+      <input id="title" name="title" value="Red light" maxlength="100" required autocomplete="off">
+      <button>Add note</button>
+    </form>
+    <noscript><p>Turn on JavaScript to add a note.</p></noscript>
+    <div role="status">
+      <p id="message"></p>
+      <dl hidden>
+        <div><dt>The page sent</dt><dd id="sent" dir="auto"></dd></div>
+        <div><dt>The server received</dt><dd id="received" dir="auto"></dd></div>
+      </dl>
+    </div>
+    <p class="about">The server returns the title and stores nothing. <a href="https://github.com/givtaj/stoplight#try-it-with-a-note">See the steps</a></p>
+  </main>
+</body>
+</html>

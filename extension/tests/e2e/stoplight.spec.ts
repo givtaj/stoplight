@@ -7,6 +7,7 @@ import {
   continueUnchangedFromSidePanel,
   launchStoplightHarness,
   playAllFromSidePanel,
+  PRACTICE_PAGE,
   setTextAreaValue,
   spreadJson,
   startFixtureRequest,
@@ -72,9 +73,9 @@ test.describe("Stoplight extension release flows", () => {
       const { server, sidePanel, targetPage } = harness;
 
       const guide = sidePanel.getByText("Try an example edit", { exact: true });
-      const practiceLink = sidePanel.getByRole("link", { name: "TestYard Notes" });
+      const practiceLink = sidePanel.getByRole("link", { name: "practice page" });
       await guide.click();
-      await expect(practiceLink).toHaveAttribute("href", "https://testyard.onrender.com/practice/notes");
+      await expect(practiceLink).toHaveAttribute("href", PRACTICE_PAGE);
       await targetPage.bringToFront();
       await armCurrentTabFromSidePanel(sidePanel, server.origin);
       await expect(sidePanel.locator("#tab-url")).toContainText(server.origin);
