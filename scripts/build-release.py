@@ -59,20 +59,6 @@ def main():
     name = parser.parse_args().commit
     sys.stdout.reconfigure(line_buffering=True)  # keeps our lines in order with the tools' output
 
-    for tool, needed in TOOLS.items():
-        if not shutil.which(tool):
-            stop(f"{tool} is not installed, and this build needs {needed}.")
-        output = subprocess.check_output([tool, "--version"], text=True)
-        found = re.search(r"\d\S*", output).group()
-        if found != needed:
-            stop(f"{tool} is {found}, and this build needs {needed}.")
-    # Rust without its source, or another wasm-opt, gives another WASM and no warning.
-    sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
-    if not Path(sysroot, "lib/rustlib/src/rust/library").is_dir():
-        stop("Rust's own source is missing. Install it with `rustup component add rust-src`.")
-    if shutil.which("wasm-opt"):
-        stop("wasm-pack would use the wasm-opt on your PATH, not its own. Take it off the PATH.")
-
     commit = git("rev-parse", "--verify", "--quiet", f"{name}^{{commit}}")
     if not commit:
         stop(f"there is no tag or commit {name} here.")
@@ -88,7 +74,24 @@ def main():
         clone = Path(folder).resolve() / "clone"
         subprocess.run(["git", "clone", "--quiet", "--no-checkout", ROOT, clone], check=True)
         subprocess.run(["git", "checkout", "--quiet", "--detach", commit], cwd=clone, check=True)
-        dist, result, unpacked = clone / "extension/dist", clone.parent / "result", clone.parent / "unpacked"
+        extension = clone / "extension"
+
+        # Ask in the folder of the build: rustup can pick another Rust for another folder.
+        for tool, needed in TOOLS.items():
+            if not shutil.which(tool):
+                stop(f"{tool} is not installed, and this build needs {needed}.")
+            output = subprocess.check_output([tool, "--version"], cwd=extension, text=True)
+            found = re.search(r"\d\S*", output).group()
+            if found != needed:
+                stop(f"{tool} is {found}, and this build needs {needed}.")
+        # Rust without its source, or another wasm-opt, gives another WASM and no warning.
+        sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], cwd=extension, text=True).strip()
+        if not Path(sysroot, "lib/rustlib/src/rust/library").is_dir():
+            stop("Rust's own source is missing. Install it with `rustup component add rust-src`.")
+        if shutil.which("wasm-opt"):
+            stop("wasm-pack would use the wasm-opt on your PATH, not its own. Take it off the PATH.")
+
+        dist, result, unpacked = extension / "dist", clone.parent / "result", clone.parent / "unpacked"
         home = str(Path.home())
         flags = [setting.replace("$HOME", home).replace("$SYSROOT", sysroot).replace("$CLONE", str(clone))
                  for setting in PATH_SETTINGS]
@@ -103,7 +106,7 @@ def main():
         def run(command):
             print(f"\n$ {command}")
             # Cargo finds the workspace from extension/ too.
-            if subprocess.run(command.split(), cwd=clone / "extension", env=env).returncode:
+            if subprocess.run(command.split(), cwd=extension, env=env).returncode:
                 stop(f"`{command}` failed. There is no release.")
 
         print(f"Building {tag} from commit {commit}")
