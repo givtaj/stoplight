@@ -740,16 +740,20 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
     return null;
   }
 
-  // The body editor reports every line break as LF, so compare on those terms.
-  const originalText = normalizeNewlines(formatJsonBody(request.body));
+  // Compare with the original in the draft's own form: on its one line, or spread over several.
+  const originalText = draft.bodyText.includes("\n") ? formatJsonBody(request.body) : request.body.text;
   try {
     return wasmApi.computeDiff({
       originalHeaders: request.headers,
       editedHeaders: parseHeaderText(draft.headerText),
-      originalBody: { ...request.body, text: originalText },
+      // The body editor reports every line break as LF, so compare on those terms.
+      originalBody: {
+        ...request.body,
+        text: normalizeNewlines(originalText),
+      },
       editedBody: {
         ...request.body,
-        text: isBodyEdited(draft.bodyText, request.body) ? normalizeNewlines(draft.bodyText) : originalText,
+        text: normalizeNewlines(draft.bodyText),
       },
     });
   } catch {

@@ -123,7 +123,8 @@ test("the queue marks every request with an edited draft until the edit is undon
 });
 
 test("a control character in a header value blocks neither the comparison nor an edit", async ({}, testInfo) => {
-  const harness = await launchStoplightHarness(testInfo);
+  // Node's strict parser would refuse this page's requests.
+  const harness = await launchStoplightHarness(testInfo, { insecureHTTPParser: true });
   try {
     const { server, sidePanel, targetPage } = harness;
     await armCurrentTabFromSidePanel(sidePanel, server.origin);
@@ -177,6 +178,7 @@ test("a JSON body typed back to its original line counts as unedited", async ({}
     await armCurrentTabFromSidePanel(sidePanel, server.origin);
     const kind = sidePanel.locator(".queue-item .kind");
     const body = sidePanel.locator("#body-editor");
+    const summary = sidePanel.locator("#diff-summary");
     const original = '{"title":"Red light","tags":[1,2]}';
     const note = await startFixtureRequest(targetPage, {
       url: "/api/notes",
@@ -184,11 +186,12 @@ test("a JSON body typed back to its original line counts as unedited", async ({}
       body: original,
     });
     await expect(body).toHaveValue(spreadJson(original));
-    await body.fill('{"title":"Green light"}');
+    await body.fill(original.replace("Red", "Read"));
     await expect(kind).toHaveText("Edited");
+    await expect(summary).toHaveText("Body edited (+1 character)");
     await body.fill(original);
     await expect(kind).toHaveText("json");
-    await expect(sidePanel.locator("#diff-summary")).toHaveText("No changes");
+    await expect(summary).toHaveText("No changes");
     await expect(sidePanel.locator("#continue-unchanged-button")).toHaveClass(/primary/);
 
     await sidePanel.locator("#continue-edited-button").click();

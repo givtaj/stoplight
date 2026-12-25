@@ -222,10 +222,13 @@ mod tests {
 
     #[test]
     fn keeps_control_characters_that_a_page_may_send() {
-        for value in ["a\u{1}b", "a\u{1f}b", "a\u{7f}b"] {
+        for byte in (1..0x20)
+            .chain([0x7f])
+            .filter(|byte| !b"\r\n".contains(byte))
+        {
             let headers = vec![HeaderDraft {
                 name: "x-test".into(),
-                value: value.into(),
+                value: format!("a{}b", char::from(byte)),
             }];
             let payload = build_continue_payload(ContinueBuildInput {
                 request_id: "request-1".into(),

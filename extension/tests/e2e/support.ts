@@ -49,7 +49,7 @@ export class TestServer {
   private readonly server: ReturnType<typeof createServer> | ReturnType<typeof createHttpsServer> | ReturnType<typeof createHttp2Server>;
   private certificateDirectory?: string;
 
-  private constructor(private port: number, private readonly secure: boolean, http2: boolean) {
+  private constructor(private port: number, private readonly secure: boolean, http2: boolean, insecureHTTPParser: boolean) {
     const listener = (req: IncomingMessage | Http2ServerRequest, res: ServerResponse | Http2ServerResponse) => {
       void this.handleRequest(req, res);
     };
@@ -66,13 +66,12 @@ export class TestServer {
         ? createHttp2Server({ ...tls, allowHTTP1: true }, listener)
         : createHttpsServer(tls, listener);
     } else {
-      // A page may send control characters in a header value. Node's strict parser would refuse them.
-      this.server = createServer({ insecureHTTPParser: true }, listener);
+      this.server = createServer({ insecureHTTPParser }, listener);
     }
   }
 
-  static async create(options: { https?: boolean; http2?: boolean } = {}): Promise<TestServer> {
-    const server = new TestServer(0, Boolean(options.https || options.http2), options.http2 ?? false);
+  static async create(options: { https?: boolean; http2?: boolean; insecureHTTPParser?: boolean } = {}): Promise<TestServer> {
+    const server = new TestServer(0, Boolean(options.https || options.http2), options.http2 ?? false, options.insecureHTTPParser ?? false);
     await new Promise<void>((resolve, reject) => {
       server.server.once("error", reject);
       server.server.listen(0, "127.0.0.1", () => resolve());
@@ -282,7 +281,7 @@ window.serviceWorkerReady = navigator.serviceWorker.register("/service-worker.js
 
 export async function launchStoplightHarness(
   testInfo: TestInfo,
-  options: { https?: boolean; http2?: boolean; installViaCdp?: boolean; practicePage?: boolean } = {},
+  options: { https?: boolean; http2?: boolean; insecureHTTPParser?: boolean; installViaCdp?: boolean; practicePage?: boolean } = {},
 ): Promise<StoplightHarness> {
   const server = await TestServer.create({ ...options, https: options.https || options.practicePage });
   const extensionPath = resolveExtensionPath();
