@@ -200,6 +200,7 @@ const refs = {
   serviceWorkerHint: query<HTMLSpanElement>("#service-worker-hint"),
   queueHint: query<HTMLElement>("#queue-hint"),
   payloadField: query<HTMLElement>("#payload-field"),
+  headerSettings: query<HTMLElement>("#header-settings"),
   tabTitle: query<HTMLElement>("#tab-title"),
   tabUrl: query<HTMLElement>("#tab-url"),
   armTargetTitle: query<HTMLElement>("#arm-target-title"),
@@ -229,6 +230,7 @@ let wasmApi: StoplightWasmApi | null = null;
 let state: SessionState = EMPTY_SESSION_STATE;
 let interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
 let selectedRequestId: string | null = null;
+let shownRequestId: string | null = null;
 let comparisonId: string | null = null;
 let confirmableRequestId: string | null = null;
 let expectedReceipt: { requestId: string; tabId: number } | null = null;
@@ -322,7 +324,7 @@ refs.queueList.addEventListener("click", (event) => {
   render();
 });
 
-refs.headersEditor.addEventListener("input", () => {
+refs.headerSettings.addEventListener("input", () => {
   const request = getSelectedRequest();
   if (!request) {
     return;
@@ -359,7 +361,7 @@ refs.restoreBodyButton.addEventListener("click", () => {
   refs.bodyEditor.focus();
 });
 
-refs.bodyEditor.addEventListener("input", () => {
+refs.payloadField.addEventListener("input", () => {
   const request = getSelectedRequest();
   if (request) updateBodyDraft(request);
 });
@@ -583,8 +585,21 @@ function renderRequestPhase(): void {
   refs.phaseDetail.textContent = phase.detail;
 }
 
+/** Puts a new copy in the field's place, with the size the user gave the field. */
+function renewField(field: HTMLTextAreaElement): HTMLTextAreaElement {
+  const fresh = field.cloneNode() as HTMLTextAreaElement;
+  field.replaceWith(fresh);
+  return fresh;
+}
+
 function renderDetail(): void {
   const request = getSelectedRequest();
+  // Each request gets its own text fields. They stay while it is on screen.
+  if (shownRequestId !== selectedRequestId) {
+    shownRequestId = selectedRequestId;
+    refs.headersEditor = renewField(refs.headersEditor);
+    refs.bodyEditor = renewField(refs.bodyEditor);
+  }
   if (comparisonId !== null && (!request || comparisonId !== request.id || !canEditBody(request))) {
     showComparison(null);
   }
