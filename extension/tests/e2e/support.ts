@@ -66,7 +66,8 @@ export class TestServer {
         ? createHttp2Server({ ...tls, allowHTTP1: true }, listener)
         : createHttpsServer(tls, listener);
     } else {
-      this.server = createServer(listener);
+      // A page may send control characters in a header value. Node's strict parser would refuse them.
+      this.server = createServer({ insecureHTTPParser: true }, listener);
     }
   }
 

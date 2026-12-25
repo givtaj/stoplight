@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   armCurrentTabFromSidePanel,
+  dispatchClick,
   launchStoplightHarness,
   setTextAreaValue,
   spreadJson,
@@ -121,26 +122,78 @@ test("the queue marks every request with an edited draft until the edit is undon
   }
 });
 
-test("a request the panel cannot compare counts as edited only after an edit", async ({}, testInfo) => {
+test("a control character in a header value blocks neither the comparison nor an edit", async ({}, testInfo) => {
   const harness = await launchStoplightHarness(testInfo);
   try {
     const { server, sidePanel, targetPage } = harness;
     await armCurrentTabFromSidePanel(sidePanel, server.origin);
-    // A page may send a control character in a header value, but the panel cannot read such a header back.
-    await startFixtureRequest(targetPage, {
-      url: "/api/control",
-      headers: { "content-type": "text/plain", "x-control": "a\u0001b" },
-      body: "original",
-    });
     const kind = sidePanel.locator(".queue-item .kind");
     const body = sidePanel.locator("#body-editor");
-    await expect(body).toHaveValue("original");
-    await expect(sidePanel.locator("#diff-summary")).toHaveText("Could not compute the request diff.");
-    await expect(kind).toHaveText("text");
+    const headers = sidePanel.locator("#headers-editor");
+    const summary = sidePanel.locator("#diff-summary");
+    const control = "a\u0001\u007fb";
+    const hold = async (url: string) => {
+      const key = await startFixtureRequest(targetPage, {
+        url,
+        headers: { "content-type": "text/plain", "x-control": control, "x-note": "original" },
+        body: "original",
+      });
+      await expect(body).toHaveValue("original");
+      await expect(summary).toHaveText("No changes");
+      await expect(kind).toHaveText("text");
+      return key;
+    };
+    const continueEdited = async (key: string) => {
+      await expect(kind).toHaveText("Edited");
+      // Two real clicks this close together would count as one double click.
+      await dispatchClick(sidePanel, "#continue-edited-button");
+      expect(await waitForFixtureRequest(targetPage, key)).toMatchObject({ ok: true, status: 200 });
+      await expect(kind).toHaveCount(0);
+    };
+
+    const bodyEdit = await hold("/api/body");
     await body.fill("draft");
+    await expect(summary).toHaveText("Body edited (-3 characters)");
+    await continueEdited(bodyEdit);
+
+    const headerEdit = await hold("/api/header");
+    await setTextAreaValue(sidePanel, "#headers-editor", (await headers.inputValue()).replace("x-note: original", "x-note: edited"));
+    await expect(summary).toHaveText("1 header changed");
+    await continueEdited(headerEdit);
+
+    expect(server.requestsSnapshot).toMatchObject([
+      { path: "/api/body", body: "draft", headers: { "x-control": control, "x-note": "original" } },
+      { path: "/api/header", body: "original", headers: { "x-control": control, "x-note": "edited" } },
+    ]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a JSON body typed back to its original line counts as unedited", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const kind = sidePanel.locator(".queue-item .kind");
+    const body = sidePanel.locator("#body-editor");
+    const original = '{"title":"Red light","tags":[1,2]}';
+    const note = await startFixtureRequest(targetPage, {
+      url: "/api/notes",
+      headers: { "content-type": "application/json" },
+      body: original,
+    });
+    await expect(body).toHaveValue(spreadJson(original));
+    await body.fill('{"title":"Green light"}');
     await expect(kind).toHaveText("Edited");
-    await body.fill("original");
-    await expect(kind).toHaveText("text");
+    await body.fill(original);
+    await expect(kind).toHaveText("json");
+    await expect(sidePanel.locator("#diff-summary")).toHaveText("No changes");
+    await expect(sidePanel.locator("#continue-unchanged-button")).toHaveClass(/primary/);
+
+    await sidePanel.locator("#continue-edited-button").click();
+    expect(await waitForFixtureRequest(targetPage, note)).toMatchObject({ ok: true, status: 200 });
+    expect(server.requestsSnapshot).toMatchObject([{ path: "/api/notes", body: original }]);
   } finally {
     await harness.close();
   }
