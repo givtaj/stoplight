@@ -11,6 +11,7 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 - Each held request gets its own text fields. When the panel moves on to another request, the cursor is in no field until you put it there.
 - A JSON body that arrives on one line is spread over several lines in the draft and after **Restore**, so each field gets its own line. **Compare** shows the original as it arrived. Stoplight spreads only a compact body it labels JSON, and only when no value, key or escape would change. A body you leave alone still goes out exactly as Chrome holds it.
 - The first walkthrough has a [practice page](https://stoplight-practice.givtaj.workers.dev/) of its own, with no login and no other site. It sends one note and shows the title it sent beside the title its server received. **Try an example edit** in the side panel links to it, and the option to show the title from the POST reply now reads the practice page’s reply. [Try it with a note](README.md#try-it-with-a-note)
+- A request with a control character in a header value can be compared and edited like any other. Until now Stoplight could not compare such a request and refused every edit, also one to the body alone.
 
 ## [0.1.0-alpha.7] - 2026-12-12
 

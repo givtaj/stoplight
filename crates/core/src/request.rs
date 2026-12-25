@@ -96,11 +96,8 @@ fn validate_headers(headers: &[HeaderDraft]) -> Result<(), String> {
                 header.name
             ));
         }
-        if header
-            .value
-            .bytes()
-            .any(|byte| byte == 0x7f || (byte < 0x20 && byte != b'\t'))
-        {
+        // Fetch and Chrome refuse only these three. A page may send any other control character.
+        if header.value.contains(['\0', '\r', '\n']) {
             return Err(format!(
                 "Header `{}` contains invalid control characters in the value.",
                 header.name
@@ -208,6 +205,7 @@ mod tests {
         for (name, value) in [
             ("bad name", "value"),
             ("x-test", "safe\nunsafe"),
+            ("x-test", "safe\runsafe"),
             ("x-test", "nul\0byte"),
         ] {
             let result = build_continue_payload(ContinueBuildInput {
@@ -219,6 +217,22 @@ mod tests {
                 body: editable_body("body"),
             });
             assert!(result.is_err(), "{name}: {value:?}");
+        }
+    }
+
+    #[test]
+    fn keeps_control_characters_that_a_page_may_send() {
+        for value in ["a\u{1}b", "a\u{1f}b", "a\u{7f}b"] {
+            let headers = vec![HeaderDraft {
+                name: "x-test".into(),
+                value: value.into(),
+            }];
+            let payload = build_continue_payload(ContinueBuildInput {
+                request_id: "request-1".into(),
+                headers: headers.clone(),
+                body: editable_body("body"),
+            });
+            assert_eq!(payload.map(|payload| payload.headers), Ok(headers));
         }
     }
 
