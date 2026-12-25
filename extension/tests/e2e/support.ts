@@ -592,13 +592,6 @@ export async function readQueueLabels(page: Page): Promise<string[]> {
   );
 }
 
-export async function readBodyEditorDisabled(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const element = document.querySelector("#body-editor");
-    return element instanceof HTMLTextAreaElement ? element.disabled : false;
-  });
-}
-
 export async function readBodyHint(page: Page): Promise<string> {
   return readText(page, "#body-hint");
 }
