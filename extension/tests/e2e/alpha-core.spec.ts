@@ -353,6 +353,7 @@ test("Alpha B4 Play All sends three originals once in arrival order despite a dr
     await sidePanel.locator(".queue-item").nth(1).click();
     await setTextAreaValue(sidePanel, "#body-editor", "unsent draft");
     await setTextAreaValue(sidePanel, "#headers-editor", "content-type: text/plain\nx-order: edited");
+    await expect(sidePanel.locator(".queue-item .kind")).toHaveText(["text", "Edited", "text"]);
     await expect(sidePanel.locator("#play-all-button")).toContainText("Originals");
     await expect(sidePanel.locator(".queue-panel")).toContainText(/draft|unchanged/i);
     await sidePanel.evaluate(() => {
