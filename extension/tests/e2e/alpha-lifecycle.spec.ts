@@ -53,7 +53,7 @@ async function openPanel(context: BrowserContext, extensionId: string): Promise<
 async function arm(panel: Page, target: Page, origin: string): Promise<void> {
   await target.bringToFront();
   await panel.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(panel.locator("#arm-target-url")).toContainText(origin);
+  await expect(panel.locator("#arm-target-url")).toHaveText(target.url());
   await armCurrentTabFromSidePanel(panel, origin);
 }
 
@@ -189,7 +189,8 @@ test.describe("Developer alpha lifecycle and retention", () => {
       const afterClose = await readStorage(sidePanel);
       expect(JSON.stringify(afterClose)).not.toContain(SYNTHETIC_BODY);
       const replacement = await context.newPage();
-      await replacement.goto(server.url("/"));
+      // Its own address shows when the panel has moved on from the closed tab.
+      await replacement.goto(server.url("/?tab=replacement"));
       const normal = await startFixtureRequest(replacement, { url: "/api/new-tab-unarmed" });
       expect(await waitForFixtureRequest(replacement, normal)).toMatchObject({ ok: true, status: 200 });
       await assertRearmWorks(sidePanel, replacement, server.origin);
