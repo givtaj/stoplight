@@ -63,11 +63,15 @@ for (const { name, selector, change } of [
       await change(field);
       await expect(field).not.toHaveValue(firstText);
       const draft = await field.inputValue();
+      await field.evaluate((element) => { element.style.height = "200px"; });
       await sidePanel.keyboard.press(UNDO);
       await expect(field).toHaveValue(firstText);
       await sidePanel.keyboard.press(REDO);
       await expect(field).toHaveValue(draft);
       await rows.nth(1).click();
+      await expect(field).toHaveValue(secondText);
+      await expect(field).toHaveCSS("height", "200px");
+      await sidePanel.keyboard.press(UNDO);
       await expect(field).toHaveValue(secondText);
       await rows.nth(0).click();
       await expect(field).toHaveValue(draft);
@@ -135,9 +139,9 @@ test("the cursor enters the next request's body field only when the user moves i
       void fetch(url, { method: "POST", body, signal: controller.signal }).catch(() => undefined);
     }, FIRST);
     await expect(rows).toHaveCount(1);
+    await field.click();
     await startFixtureRequest(targetPage, SECOND);
     await expect(rows).toHaveCount(2);
-    await field.click();
     await expect(field).toBeFocused();
 
     // The page gives up the first request, so the panel shows the second one.
