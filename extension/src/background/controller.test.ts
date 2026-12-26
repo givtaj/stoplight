@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -1656,7 +1656,14 @@ describe("StoplightController", () => {
       expect(controller.getState().queue).toHaveLength(1);
     });
 
-    it("sends only commands that SECURITY.md names while a note goes out edited and its reply arrives", async () => {
+    // The commands that SECURITY.md names for versions after 0.1.0-alpha.7. Keep the two lists the same by hand:
+    // CI skips a change to SECURITY.md alone, so no test may read that file.
+    const ALLOWED_COMMANDS = [
+      "Fetch.continueRequest", "Fetch.enable", "Fetch.getResponseBody", "Network.enable", "Network.getRequestPostData",
+      "Network.setBypassServiceWorker", "Runtime.runIfWaitingForDebugger", "Target.setAutoAttach",
+    ];
+
+    it("sends only the eight allowed commands while a note goes out edited and its reply arrives", async () => {
       const tab = { id: 12, url: NOTES_EXAMPLE_PAGE, title: "Practice page" };
       tabsApi.query.mockResolvedValue([tab]);
       tabsApi.get.mockResolvedValue(tab);
@@ -1675,22 +1682,19 @@ describe("StoplightController", () => {
       });
       await controller.handleDebuggerEvent(source, "Network.loadingFinished", { requestId: note.networkId, encodedDataLength: 23 });
 
-      const security = readFileSync(new URL("../../../SECURITY.md", import.meta.url), "utf8");
       const sent = debuggerApi.sendCommand.mock.calls.map(([, method]) => method);
       expect(sent).toContain("Fetch.continueRequest");
       expect(commands("Fetch.enable")).toEqual([REQUEST_STAGE_ONLY]);
-      // SECURITY.md names Network.getResponseBody as well, but only for 0.1.0-alpha.7.
-      expect(sent.filter((method) => method === "Network.getResponseBody" || !security.includes(`\`${method}\``))).toEqual([]);
+      expect(sent.filter((method) => !ALLOWED_COMMANDS.includes(method))).toEqual([]);
     });
 
-    it("has no command in its code but the eight that SECURITY.md names for the current version", () => {
-      const code = readFileSync(new URL("./controller.ts", import.meta.url), "utf8");
-      // A command that does not stand in the call itself comes out as undefined and fails.
-      const inCode = code.split(".sendCommand(").slice(1).map((call) => /^\s*[\w.]+,\s*"([\w.]+)"/.exec(call)?.[1]);
-      expect([...new Set(inCode)].sort()).toEqual([
-        "Fetch.continueRequest", "Fetch.enable", "Fetch.getResponseBody", "Network.enable", "Network.getRequestPostData",
-        "Network.setBypassServiceWorker", "Runtime.runIfWaitingForDebugger", "Target.setAutoAttach",
-      ]);
+    it("has no debugger command in any source file but the eight allowed ones", () => {
+      const source = new URL("../", import.meta.url);
+      const files = readdirSync(source, { recursive: true, encoding: "utf8" }).filter((name) => /(?<!\.test)\.ts$/.test(name));
+      const calls = files.flatMap((name) => readFileSync(new URL(name, source), "utf8").split(".sendCommand(").slice(1));
+      // A call that does not name its command shows its own first line. Only index.ts has one: it passes on the controller's.
+      const inCode = calls.map((call) => /^\s*[\w.]+,\s*"([\w.]+)"/.exec(call)?.[1] ?? call.split("\n")[0]);
+      expect([...new Set(inCode)].sort()).toEqual([...ALLOWED_COMMANDS, "target, method, commandParams, (result) => {"]);
     });
 
     describe("saving the allowlist", () => {
