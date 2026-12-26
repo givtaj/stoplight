@@ -116,7 +116,6 @@ appRoot.innerHTML = `
           </div>
         </div>
         <div id="interception-notice" class="notice interception-notice" hidden></div>
-        <p id="example-receipt" class="example-receipt" role="status" hidden></p>
         <div id="queue-list" class="queue-list"></div>
         <p id="queue-hint" class="hint queue-hint" hidden>Play All sends originals in order and discards drafts.</p>
       </section>
@@ -151,10 +150,6 @@ appRoot.innerHTML = `
             <textarea id="headers-editor" aria-label="Raw headers" rows="4" autocomplete="off" spellcheck="false"></textarea>
           </details>
           <p id="diff-summary" class="diff-summary">No request selected.</p>
-          <label id="example-confirm-label" class="example-confirm" hidden>
-            <input id="example-confirm" type="checkbox">
-            Show the received title from the practice page’s POST reply
-          </label>
         </div>
         <div class="detail-actions">
           <button id="continue-unchanged-button" class="button secondary">Continue Unchanged</button>
@@ -193,9 +188,6 @@ const refs = {
   playAllButton: query<HTMLButtonElement>("#play-all-button"),
   sessionContext: query<HTMLElement>("#session-context"),
   detailPanel: query<HTMLElement>(".detail-panel"),
-  exampleConfirmLabel: query<HTMLLabelElement>("#example-confirm-label"),
-  exampleConfirm: query<HTMLInputElement>("#example-confirm"),
-  exampleReceipt: query<HTMLParagraphElement>("#example-receipt"),
   interceptionNotice: query<HTMLDivElement>("#interception-notice"),
   serviceWorkerHint: query<HTMLSpanElement>("#service-worker-hint"),
   queueHint: query<HTMLElement>("#queue-hint"),
@@ -232,8 +224,6 @@ let interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
 let selectedRequestId: string | null = null;
 let shownRequestId: string | null = null;
 let comparisonId: string | null = null;
-let confirmableRequestId: string | null = null;
-let expectedReceipt: { requestId: string; tabId: number } | null = null;
 const drafts = new Map<string, DraftState>();
 let port: chrome.runtime.Port | null = null;
 let reconnectTimerId: number | null = null;
@@ -292,18 +282,11 @@ refs.continueEditedButton.addEventListener("click", (event) => {
   }
 
   const draft = ensureDraft(request);
-  const confirmExample = refs.exampleConfirm.checked && confirmableRequestId === request.id;
-  if (confirmExample && state.tabId !== null) {
-    expectedReceipt = { requestId: request.id, tabId: state.tabId };
-    refs.exampleReceipt.textContent = "Waiting for the practice page’s reply to the note POST…";
-    refs.exampleReceipt.hidden = false;
-  }
   send({
     type: "continueRequest",
     requestId: request.id,
     headerText: draft.headerText,
     bodyText: draft.bodyText,
-    confirmExample,
   });
 });
 
@@ -396,9 +379,6 @@ function connectPort(): void {
       if (event.type === "state") {
         reconnectAttempts = 0;
         state = event.state;
-        if (expectedReceipt && (state.tabId !== expectedReceipt.tabId || state.debuggerStatus === "detached")) {
-          clearExampleReceipt();
-        }
         reconcileDrafts();
         connectionMessage = null;
         renderBanner();
@@ -417,16 +397,6 @@ function connectPort(): void {
         return;
       }
 
-      if (event.type === "exampleReceipt") {
-        if (expectedReceipt?.requestId === event.requestId && expectedReceipt.tabId === event.tabId) {
-          refs.exampleReceipt.textContent = event.title === null
-            ? "Received title unavailable. Check the result on the practice page."
-            : `The practice page’s server received “${event.title}” (POST /api/notes · HTTP 201).`;
-        }
-        return;
-      }
-
-      if (state.queue.some((request) => request.id === expectedReceipt?.requestId)) clearExampleReceipt();
       showBanner(event.message);
     });
 
@@ -452,7 +422,6 @@ function connectPort(): void {
 }
 
 function scheduleReconnect(message?: string | null): void {
-  clearExampleReceipt();
   if (reconnectTimerId !== null) {
     return;
   }
@@ -603,13 +572,6 @@ function renderDetail(): void {
   if (comparisonId !== null && (!request || comparisonId !== request.id || !canEditBody(request))) {
     showComparison(null);
   }
-  const exampleId = request && isExampleNote(state.tabUrl, request) ? request.id : null;
-  if (exampleId !== confirmableRequestId) {
-    refs.exampleConfirm.checked = false;
-    confirmableRequestId = exampleId;
-    if (exampleId && expectedReceipt?.requestId !== exampleId) clearExampleReceipt();
-  }
-  refs.exampleConfirmLabel.hidden = !exampleId;
   refs.detailPanel.hidden = !request;
   const preflightMethod = request && corsPreflightMethod(request);
   refs.preflightHint.hidden = !preflightMethod;
@@ -897,12 +859,6 @@ function reconcileDrafts(): void {
 
 function getSelectedRequest(): RequestRecord | null {
   return state.queue.find((request) => request.id === selectedRequestId) ?? null;
-}
-
-function clearExampleReceipt(): void {
-  expectedReceipt = null;
-  refs.exampleReceipt.hidden = true;
-  refs.exampleReceipt.textContent = "";
 }
 
 function ensureDraft(request: RequestRecord): DraftState {
