@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from "node:fs";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { NOTES_EXAMPLE_API, NOTES_EXAMPLE_PAGE } from "../shared/example";
 import { EMPTY_SESSION_STATE, SESSION_STORAGE_KEY, PREFERENCES_STORAGE_KEY, type ContinueBuildInput, type InterceptionNotice, type SessionEvent, type SessionState, type StoplightPreferences } from "../shared/types";
 import { allowlistSiteOrigin, getOrigin, headersToText } from "../shared/utils";
 import type { StoplightWasmApi } from "../shared/wasm";
@@ -219,6 +222,11 @@ function pausedRequest(id: string, postData: string | undefined = "original") {
   };
 }
 
+// Requests are paused before they are sent, so Fetch.getResponseBody finds no reply to read.
+const REQUEST_STAGE_ONLY = {
+  patterns: [{ resourceType: "XHR", requestStage: "Request" }, { resourceType: "Fetch", requestStage: "Request" }],
+};
+
 describe("StoplightController", () => {
   const debuggerApi = {
     attach: vi.fn<ControllerDependencies["debuggerApi"]["attach"]>(
@@ -276,180 +284,6 @@ describe("StoplightController", () => {
       ...overrides,
     });
   }
-
-  describe("the optional Notes example receipt", () => {
-    const origin = "https://stoplight-practice.givtaj.workers.dev";
-    const pageUrl = origin + "/";
-    const apiUrl = origin + "/api/notes";
-    const source = { tabId: 12 };
-    const fetchId = "paused-note";
-    const networkId = "network-note";
-    const note = { title: "Red light", category: "Home", description: "" };
-    const success = { url: apiUrl, status: 201, mimeType: "application/json" };
-
-    async function sendNote(options: {
-      page?: string;
-      endpoint?: string;
-      pageAtContinue?: string;
-      originalTitle?: string;
-      confirmExample?: boolean;
-      beforeContinue?: (controller: StoplightController) => void;
-    } = {}) {
-      const tab = { id: source.tabId, url: options.page ?? pageUrl, title: "Notes" };
-      tabsApi.query.mockResolvedValue([tab]);
-      tabsApi.get.mockResolvedValue(tab);
-      const sessionStorage = createStorage();
-      const localStorage = createStorage();
-      const controller = makeController({ sessionStorage, localStorage });
-      const receipts = vi.fn();
-      const close = controller.subscribe((event) => {
-        if (event.type === "exampleReceipt") receipts(event);
-      });
-      await controller.armActiveTab();
-      const url = options.endpoint ?? apiUrl;
-      await controller.updateAllowlist([new URL(url).origin]);
-      const postData = JSON.stringify({ ...note, title: options.originalTitle ?? note.title });
-      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", {
-        requestId: fetchId, networkId, resourceType: "Fetch",
-        request: {
-          url, method: "POST",
-          headers: { "content-type": "application/json", authorization: "Bearer fixture-only" },
-          postData, hasPostData: true, postDataEntries: byteEntries(postData),
-        },
-      });
-      if (options.pageAtContinue) tabsApi.get.mockResolvedValue({ ...tab, url: options.pageAtContinue });
-      options.beforeContinue?.(controller);
-      await controller.handleCommand({
-        type: "continueRequest", requestId: fetchId,
-        headerText: controller.getState().queue[0].headerText,
-        bodyText: JSON.stringify({ ...note, title: " Green light " }),
-        confirmExample: options.confirmExample ?? true,
-      });
-      return { controller, receipts, close, sessionStorage, localStorage };
-    }
-
-    async function finishResponse(controller: StoplightController, requestId = networkId, tab = source) {
-      await controller.handleDebuggerEvent(tab, "Network.responseReceived", {
-        requestId, type: "Fetch", response: success,
-      });
-      await controller.handleDebuggerEvent(tab, "Network.loadingFinished", { requestId, encodedDataLength: 300 });
-    }
-
-    function responseReads() {
-      return debuggerApi.sendCommand.mock.calls.filter(([, method]) => method === "Network.getResponseBody");
-    }
-
-    it("displays only the returned title of the continued POST and keeps its receipt out of storage", async () => {
-      const { controller, receipts, sessionStorage, localStorage, close } = await sendNote();
-      const sessionWrite = vi.spyOn(sessionStorage, "set");
-      const preferenceWrite = vi.spyOn(localStorage, "set");
-      const body = JSON.stringify({
-        id: 5, title: "Green light", category: "Home", description: "private response field",
-      });
-      debuggerApi.sendCommand.mockResolvedValue({ body, base64Encoded: false });
-      await finishResponse(controller, "other-request");
-      await finishResponse(controller, networkId, { tabId: 13 });
-      expect(responseReads()).toHaveLength(0);
-      await finishResponse(controller);
-      await finishResponse(controller);
-
-      expect(responseReads()).toEqual([[source, "Network.getResponseBody", { requestId: networkId }]]);
-      expect(receipts).toHaveBeenCalledExactlyOnceWith({ type: "exampleReceipt", tabId: 12, requestId: fetchId, title: "Green light" });
-      const stored = JSON.stringify([await sessionStorage.get(), await localStorage.get()]);
-      expect(stored).not.toMatch(/Green light|private response field|fixture-only/);
-      expect(sessionWrite).not.toHaveBeenCalled();
-      expect(preferenceWrite).not.toHaveBeenCalled();
-      close();
-    });
-
-    it.each([
-      { description: "opt-out", confirmExample: false },
-      { description: "different site", page: "https://example.com/" },
-      { description: "another page of the practice site", page: origin + "/other" },
-      { description: "navigation before continuing", pageAtContinue: origin + "/other" },
-      { description: "different API origin", endpoint: "https://example.com/api/notes" },
-      { description: "another API route", endpoint: origin + "/api/auth/login" },
-      { description: "ordinary note", originalTitle: "My own note" },
-    ])("does not read a response body for $description", async (options) => {
-      const { controller, close } = await sendNote(options);
-      await finishResponse(controller);
-      expect(responseReads()).toHaveLength(0);
-      close();
-    });
-
-    it.each([
-      ["redirect", "Network.requestWillBeSent", { redirectResponse: { ...success, status: 307 } }],
-      ["service worker", "Network.responseReceived", { response: { ...success, fromServiceWorker: true } }],
-      ["cache", "Network.responseReceived", { response: { ...success, fromDiskCache: true } }],
-      ["HTTP error", "Network.responseReceived", { response: { ...success, status: 400 } }],
-      ["failed load", "Network.loadingFailed", { errorText: "Failed" }],
-    ] as const)("leaves the receipt unconfirmed after a %s", async (_label, method, params) => {
-      const { controller, receipts, close } = await sendNote();
-      await controller.handleDebuggerEvent(source, method, { requestId: networkId, type: "Fetch", ...params });
-      await finishResponse(controller);
-      expect(responseReads()).toHaveLength(0);
-      expect(receipts).toHaveBeenCalledExactlyOnceWith({ type: "exampleReceipt", tabId: 12, requestId: fetchId, title: null });
-      close();
-    });
-
-    it("drops pending confirmation when the last panel closes", async () => {
-      const { controller, close } = await sendNote();
-      close();
-      const reopened = vi.fn();
-      const closeAgain = controller.subscribe(reopened);
-      await finishResponse(controller);
-      expect(responseReads()).toHaveLength(0);
-      expect(reopened).not.toHaveBeenCalledWith(expect.objectContaining({ type: "exampleReceipt" }));
-      closeAgain();
-    });
-
-    it.each([
-      ["missing", undefined], ["blank", "  "], ["overlong", "x".repeat(101)],
-    ])("reports an unavailable receipt for a %s returned title", async (_label, title) => {
-      const { controller, receipts, close } = await sendNote();
-      debuggerApi.sendCommand.mockResolvedValue({
-        body: JSON.stringify({ title, description: "private response field" }),
-        base64Encoded: false,
-      });
-      await finishResponse(controller);
-      expect(receipts).toHaveBeenCalledExactlyOnceWith({ type: "exampleReceipt", tabId: 12, requestId: fetchId, title: null });
-      close();
-    });
-
-    it("waits for Chrome to accept continuation when the response arrives first", async () => {
-      const { receipts, close } = await sendNote({
-        beforeContinue(controller) {
-          debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
-            if (method === "Fetch.continueRequest") {
-              await finishResponse(controller);
-              expect(responseReads()).toHaveLength(0);
-            } else if (method === "Network.getResponseBody") {
-              return { body: JSON.stringify({ title: "Green light" }), base64Encoded: false };
-            }
-          });
-        },
-      });
-      await vi.waitFor(() => expect(receipts).toHaveBeenCalledExactlyOnceWith({
-        type: "exampleReceipt", tabId: 12, requestId: fetchId, title: "Green light",
-      }));
-      close();
-    });
-
-    it("discards a response body that completes after detach", async () => {
-      const { controller, receipts, close } = await sendNote();
-      const pendingRead = deferred<{ body: string; base64Encoded: boolean }>();
-      debuggerApi.sendCommand.mockImplementation(async (_target, method) =>
-        method === "Network.getResponseBody" ? pendingRead.promise : undefined,
-      );
-      const reading = finishResponse(controller);
-      await vi.waitFor(() => expect(responseReads()).toHaveLength(1));
-      await controller.detach("canceled_by_user");
-      pendingRead.resolve({ body: JSON.stringify({ title: "Green light" }), base64Encoded: false });
-      await reading;
-      expect(receipts).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Green light" }));
-      close();
-    });
-  });
 
   it("watches tabs only while panels are connected and discards a closed panel's in-flight lookup", async () => {
     const stopWatching = vi.fn();
@@ -1822,6 +1656,47 @@ describe("StoplightController", () => {
       expect(controller.getState().queue).toHaveLength(1);
     });
 
+    // The commands that SECURITY.md names for versions after 0.1.0-alpha.7. Keep the two lists the same by hand:
+    // CI skips a change to SECURITY.md alone, so no test may read that file.
+    const ALLOWED_COMMANDS = [
+      "Fetch.continueRequest", "Fetch.enable", "Fetch.getResponseBody", "Network.enable", "Network.getRequestPostData",
+      "Network.setBypassServiceWorker", "Runtime.runIfWaitingForDebugger", "Target.setAutoAttach",
+    ];
+
+    it("sends only the eight allowed commands while a note goes out edited and its reply arrives", async () => {
+      const tab = { id: 12, url: NOTES_EXAMPLE_PAGE, title: "Practice page" };
+      tabsApi.query.mockResolvedValue([tab]);
+      tabsApi.get.mockResolvedValue(tab);
+      const controller = makeController();
+      await controller.hydrate();
+      await controller.armActiveTab();
+      const note = pausedRequest("note", '{"title":"Red light"}');
+      note.request.url = NOTES_EXAMPLE_API;
+      note.request.headers["content-type"] = "application/json";
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", note);
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "note", headerText: "content-type: application/json", bodyText: '{"title":"Green light"}',
+      });
+      await controller.handleDebuggerEvent(source, "Network.responseReceived", {
+        requestId: note.networkId, type: "Fetch", response: { url: NOTES_EXAMPLE_API, status: 201, mimeType: "application/json" },
+      });
+      await controller.handleDebuggerEvent(source, "Network.loadingFinished", { requestId: note.networkId, encodedDataLength: 23 });
+
+      const sent = debuggerApi.sendCommand.mock.calls.map(([, method]) => method);
+      expect(sent).toContain("Fetch.continueRequest");
+      expect(commands("Fetch.enable")).toEqual([REQUEST_STAGE_ONLY]);
+      expect(sent.filter((method) => !ALLOWED_COMMANDS.includes(method))).toEqual([]);
+    });
+
+    it("has no debugger command in any source file but the eight allowed ones", () => {
+      const source = new URL("../", import.meta.url);
+      const files = readdirSync(source, { recursive: true, encoding: "utf8" }).filter((name) => /(?<!\.test)\.ts$/.test(name));
+      const calls = files.flatMap((name) => readFileSync(new URL(name, source), "utf8").split(".sendCommand(").slice(1));
+      // A call that does not name its command shows its own first line. Only index.ts has one: it passes on the controller's.
+      const inCode = calls.map((call) => /^\s*[\w.]+,\s*"([\w.]+)"/.exec(call)?.[1] ?? call.split("\n")[0]);
+      expect([...new Set(inCode)].sort()).toEqual([...ALLOWED_COMMANDS, "target, method, commandParams, (result) => {"]);
+    });
+
     describe("saving the allowlist", () => {
       const siteA = "https://example.com";
       const siteB = "https://other.example";
@@ -2093,6 +1968,7 @@ describe("StoplightController", () => {
         [frame, "Target.setAutoAttach"],
         [frame, "Runtime.runIfWaitingForDebugger"],
       ]);
+      expect(debuggerApi.sendCommand).toHaveBeenCalledWith(frame, "Fetch.enable", REQUEST_STAGE_ONLY);
     });
 
     it("lets a worker run without setting up holding twice", async () => {
