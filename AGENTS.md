@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Stoplight is a Chrome extension that pauses, inspects, edits and continues a tab's Fetch and XHR requests. The extension is TypeScript (Vite, Vitest, Playwright) in `extension/`. The core logic is Rust in `crates/core`, compiled to WebAssembly by `crates/wasm`.
+Stoplight is a Chrome extension that holds a tab's outgoing Fetch and XHR writes, and reads when **Also hold reads** is on, so a person can inspect, edit and continue them. The extension is TypeScript (Vite, Vitest, Playwright) in `extension/`. The core logic is Rust in `crates/core`, compiled to WebAssembly by `crates/wasm`.
 
 ## Layout
 
@@ -8,6 +8,7 @@ Stoplight is a Chrome extension that pauses, inspects, edits and continues a tab
 - `extension/src/sidepanel/`: the side panel UI.
 - `extension/public/manifest.json`: the extension manifest.
 - `crates/core`, `crates/wasm`: Rust workspace (`Cargo.toml` at the root).
+- `practice/`: the practice page for the first walkthrough, with its own Cloudflare Worker. The unit and browser tests run its real files.
 - `docs/`: release, privacy and store notes.
 
 ## Commands
@@ -32,7 +33,7 @@ To run one unit test file, use `npx vitest run src/background/controller.test.ts
 ## Conventions
 
 - Keep the manifest permissions at `debugger`, `sidePanel` and `storage`. Ask the maintainer before adding any permission. An added one needs a matching update to `SECURITY.md`, `docs/privacy/data-handling.md` and the store copy.
-- Send only the Chrome DevTools Protocol commands that `SECURITY.md` names. Ask the maintainer before adding one.
+- Send only the Chrome DevTools Protocol commands that `SECURITY.md` names for the current version. Ask the maintainer before adding one.
 - Keep `connect-src 'self'` in the content security policy in `extension/public/manifest.json`. Ask the maintainer before loosening the policy.
 - Keep the port check in `bindWorkerPort` (`extension/src/background/index.ts`): only the side panel page may send commands.
 - Keep the allowlist check (`shouldPause` in `extension/src/background/controller.ts`): only requests to allowlisted origins are held.

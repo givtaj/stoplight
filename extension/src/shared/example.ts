@@ -1,7 +1,7 @@
 import type { RequestRecord } from "./types";
 
-export const NOTES_EXAMPLE_PAGE = "https://testyard.onrender.com/practice/notes";
-export const NOTES_EXAMPLE_API = "https://testyard.onrender.com/api/notes";
+export const NOTES_EXAMPLE_PAGE = "https://stoplight-practice.givtaj.workers.dev/";
+export const NOTES_EXAMPLE_API = "https://stoplight-practice.givtaj.workers.dev/api/notes";
 
 export function isExampleNote(pageUrl: string | null, request: RequestRecord): boolean {
   if (pageUrl !== NOTES_EXAMPLE_PAGE || request.method !== "POST" || request.url !== NOTES_EXAMPLE_API

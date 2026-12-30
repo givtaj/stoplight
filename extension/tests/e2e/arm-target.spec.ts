@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
   continueUnchangedFromSidePanel,
   dispatchClick,
+  holdReadsFromSidePanel,
   launchStoplightHarness,
   startFixtureRequest,
   waitForFixtureRequest,
@@ -16,6 +17,7 @@ test.describe("arming a tab without the tabs or activeTab permission", () => {
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { targetPage, sidePanel, server } = harness;
+      await holdReadsFromSidePanel(sidePanel);
       const url = server.url("/#:~:text=Stoplight");
       await targetPage.goto(url);
       await targetPage.bringToFront();
@@ -44,6 +46,7 @@ test.describe("arming a tab without the tabs or activeTab permission", () => {
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { targetPage, sidePanel, server } = harness;
+      await holdReadsFromSidePanel(sidePanel);
       const plainUrl = server.url("/?report=7");
       await targetPage.goto(plainUrl.replace("://", "://alice:hunter2secret@"));
       await targetPage.bringToFront();
@@ -77,6 +80,7 @@ test.describe("arming a tab without the tabs or activeTab permission", () => {
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { targetPage, sidePanel, server } = harness;
+      await holdReadsFromSidePanel(sidePanel);
       await expect(sidePanel.locator("#arm-target-url")).toHaveText(targetPage.url());
       // A listener that neither accepts nor dismisses keeps the alert on screen.
       const opened = targetPage.waitForEvent("dialog");

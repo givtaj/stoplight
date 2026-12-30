@@ -7,6 +7,7 @@ import {
   continueUnchangedFromSidePanel,
   launchStoplightHarness,
   playAllFromSidePanel,
+  PRACTICE_PAGE,
   setTextAreaValue,
   spreadJson,
   startFixtureRequest,
@@ -29,6 +30,8 @@ test.describe("Stoplight extension smoke", () => {
       await expect(harness.sidePanel.locator("#play-all-button")).toBeDisabled();
       await expect(harness.sidePanel.locator("#origin-settings > summary")).toBeVisible();
       await expect(harness.sidePanel.locator("#allowlist-input")).toBeHidden();
+      // One setting for every site, so it sits outside the per-site allowlist box.
+      await expect(harness.sidePanel.getByRole("checkbox", { name: "Also hold reads (GET, HEAD)" })).toBeVisible();
       await expect(harness.sidePanel.locator(".detail-panel")).toBeHidden();
       await waitForText(harness.sidePanel, "#status-pill", "idle");
 
@@ -70,9 +73,9 @@ test.describe("Stoplight extension release flows", () => {
       const { server, sidePanel, targetPage } = harness;
 
       const guide = sidePanel.getByText("Try an example edit", { exact: true });
-      const practiceLink = sidePanel.getByRole("link", { name: "TestYard Notes" });
+      const practiceLink = sidePanel.getByRole("link", { name: "practice page" });
       await guide.click();
-      await expect(practiceLink).toHaveAttribute("href", "https://testyard.onrender.com/practice/notes");
+      await expect(practiceLink).toHaveAttribute("href", PRACTICE_PAGE);
       await targetPage.bringToFront();
       await armCurrentTabFromSidePanel(sidePanel, server.origin);
       await expect(sidePanel.locator("#tab-url")).toContainText(server.origin);
@@ -293,6 +296,11 @@ test.describe("Stoplight extension release flows", () => {
       await expect(detail).toContainText("CORS preflight");
       await expect(detail.getByText(/Continue Unchanged.*POST|POST.*Continue Unchanged/)).toBeVisible();
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
+      // Its headers cannot be edited, but the keyboard still reaches them.
+      await sidePanel.locator("#header-settings > summary").press("Enter");
+      await sidePanel.keyboard.press("Tab");
+      await expect(sidePanel.locator("#headers-editor")).toBeFocused();
+      await expect(sidePanel.locator("#headers-editor")).not.toBeEditable();
       await continueUnchangedFromSidePanel(sidePanel);
 
       await expect(queueItem).toContainText("POST");
@@ -311,6 +319,35 @@ test.describe("Stoplight extension release flows", () => {
       await continueUnchangedFromSidePanel(sidePanel);
       expect(await waitForFixtureRequest(targetPage, ordinary)).toMatchObject({ ok: true, status: 204 });
       await expect(queueItem).toHaveCount(0);
+    } finally {
+      await harness.close();
+      await api.close();
+    }
+  });
+
+  test("holds the CORS preflight of a read, then lets the read go at once", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    const api = await TestServer.create();
+    const { server, targetPage, sidePanel } = harness;
+    const queueItem = sidePanel.locator(".queue-item");
+    try {
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      await setTextAreaValue(sidePanel, "#allowlist-input", `${server.origin}\n${api.origin}`);
+      await sidePanel.locator("#save-allowlist-button").click();
+      await waitForText(sidePanel, "#allowlist-count", "2 origins");
+      const key = await startFixtureRequest(targetPage, { url: api.url("/api/list"), method: "GET", headers: { "x-fixture": "needs a preflight" } });
+
+      await expect(queueItem).toContainText("OPTIONS");
+      await expect(queueItem).toContainText("CORS preflight");
+      await api.expectRequestCountToRemain(0);
+      await expect.soft(sidePanel.locator("#preflight-hint")).toHaveText(
+        "CORS preflight. Choose Continue Unchanged to check whether the server allows GET. If it does, the GET goes out at once unless Also hold reads is on.",
+      );
+
+      await continueUnchangedFromSidePanel(sidePanel);
+      expect(await waitForFixtureRequest(targetPage, key)).toMatchObject({ ok: true, status: 200 });
+      await expect(queueItem).toHaveCount(0);
+      expect(api.requestsSnapshot).toMatchObject([{ method: "GET", path: "/api/list" }]);
     } finally {
       await harness.close();
       await api.close();
@@ -598,9 +635,9 @@ test.describe("Stoplight extension release flows", () => {
       expect(server.requestsSnapshot).toHaveLength(0);
 
       await expect(sidePanel.locator("#body-hint")).toContainText("Multipart payloads are inspect-only in v1.");
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       // Headers stay editable when only the body is inspect-only.
-      await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
+      await expect(sidePanel.locator("#headers-editor")).toBeEditable();
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
       await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 
@@ -660,9 +697,9 @@ test.describe("Stoplight extension release flows", () => {
         expect(server.requestsSnapshot).toHaveLength(0);
         await waitForText(sidePanel, "#request-phase", "held");
         await expect(sidePanel.locator("#body-hint")).toContainText("Binary payloads are inspect-only in v1.");
-        await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+        await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
         // Headers stay editable when only the body is inspect-only.
-        await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
+        await expect(sidePanel.locator("#headers-editor")).toBeEditable();
         await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
         await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
 

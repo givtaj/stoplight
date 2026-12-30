@@ -27,9 +27,7 @@ import {
   restoreOriginalNewlines,
   sameHeaders,
 } from "../shared/utils";
-import { isExampleNote } from "../shared/example";
 import type { StoplightWasmApi } from "../shared/wasm";
-import { ExampleReceipt } from "./example-receipt";
 
 const CDP_PROTOCOL_VERSION = "1.3";
 const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
@@ -148,12 +146,12 @@ export class StoplightController {
   private readonly continuingRequests = new Map<string, number>();
   private pauseQueue: Promise<void> = Promise.resolve();
   private stateWrite: Promise<void> = Promise.resolve();
+  private preferencesWrite: Promise<void> = Promise.resolve();
   private persistedSnapshot: string | null = null;
   private sessionGeneration = 0;
   private detachIntent?: { tabId: number; reason: string };
   private armInFlight = false;
   private playAllInFlight = false;
-  private exampleReceipt?: ExampleReceipt;
   private readonly documentLoads = new Set<string>();
   /** Network ids of fetch() calls. Chrome's Fetch domain labels them "XHR". */
   private readonly fetchCalls = new Set<string>();
@@ -185,10 +183,10 @@ export class StoplightController {
     }
     listener({ type: "state", state: this.state });
     listener({ type: "interception", notice: this.interceptionNotice });
+    listener({ type: "holdReads", holdReads: this.preferences.holdReads === true });
     return () => {
       this.subscribers.delete(listener);
       if (!this.subscribers.size && this.stopWatchingActiveTab) {
-        this.clearExampleReceipt();
         this.stopWatchingActiveTab();
         this.stopWatchingActiveTab = undefined;
         this.targetRefreshGeneration += 1;
@@ -258,13 +256,16 @@ export class StoplightController {
         await this.continueRequest(command.requestId);
         return;
       case "continueRequest":
-        await this.continueRequest(command.requestId, command.headerText, command.bodyText, command.confirmExample);
+        await this.continueRequest(command.requestId, command.headerText, command.bodyText);
         return;
       case "continueAll":
         await this.continueAll();
         return;
       case "updateAllowlist":
         await this.updateAllowlist(command.origins, command.siteOrigin);
+        return;
+      case "setHoldReads":
+        await this.setHoldReads(command.holdReads);
         return;
     }
   }
@@ -431,7 +432,6 @@ export class StoplightController {
   }
 
   async detach(reason: string): Promise<boolean> {
-    this.exampleReceipt?.finish(null);
     const tabId = this.state.tabId;
     if (!tabId) {
       this.sessionGeneration += 1;
@@ -464,7 +464,6 @@ export class StoplightController {
   }
 
   private async finishDetach(reason: string): Promise<void> {
-    this.clearExampleReceipt();
     this.sessionGeneration += 1;
     this.pauseQueue = Promise.resolve();
     this.pendingRequests.clear();
@@ -506,17 +505,16 @@ export class StoplightController {
 
     if (method !== "Fetch.requestPaused") {
       this.trackUnheldTraffic(this.toSession(source), method, params);
-      const receipt = this.exampleReceipt;
-      if (receipt && receipt.session.tabId === source.tabId && receipt.session.sessionId === this.toSession(source).sessionId) {
-        await receipt.onNetworkEvent(method, params);
-      }
       await this.onPageNetworkEvent(method, params);
       return;
     }
 
     const paused = params as PausedRequestEvent;
     const session = this.toSession(source);
-    if (paused.networkId && this.watchedRequests.has(networkKey(session, paused.networkId))) {
+    // A redirect keeps the network id, so the method tells its GET from the POST before it.
+    // Known limit: one pause marks the whole redirect chain. If the method stays the same
+    // (a 307, for example) or reads are held too, an unheld request in it can go unreported.
+    if (paused.networkId && this.watchedRequests.get(networkKey(session, paused.networkId))?.method === paused.request.method) {
       this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
     } else if (paused.networkId && this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
       // Chrome can report the pause before Network.requestWillBeSent.
@@ -602,15 +600,27 @@ export class StoplightController {
     });
   }
 
+  /** Once saved, applies to requests paused from then on. Requests already in the queue stay there. */
+  async setHoldReads(holdReads: boolean): Promise<void> {
+    try {
+      await this.persistPreferences({ holdReads });
+    } catch (error) {
+      this.emitError(`Could not save Also hold reads: ${toErrorMessage(error)}. The setting has not changed.`);
+    }
+    // After a failed save this puts the panel's box back.
+    for (const subscriber of this.subscribers) {
+      subscriber({ type: "holdReads", holdReads: this.preferences.holdReads === true });
+    }
+  }
+
   async continueRequest(
     requestId: string,
     headerText?: string,
     bodyText?: string,
-    confirmExample = false,
   ): Promise<void> {
     const generation = this.sessionGeneration;
     const held = this.pendingRequests.get(requestId)?.request;
-    const outcome = await this.dispatchContinue(requestId, headerText, bodyText, confirmExample);
+    const outcome = await this.dispatchContinue(requestId, headerText, bodyText);
     if (outcome === "failed" || generation !== this.sessionGeneration) {
       return;
     }
@@ -683,7 +693,6 @@ export class StoplightController {
     requestId: string,
     headerText?: string,
     bodyText?: string,
-    confirmExample = false,
   ): Promise<ContinueOutcome> {
     const pending = this.pendingRequests.get(requestId);
     if (this.continuingRequests.has(requestId)) {
@@ -695,10 +704,8 @@ export class StoplightController {
     }
 
     const { request } = pending;
-    const hasDraft = headerText !== undefined || bodyText !== undefined;
     const generation = this.sessionGeneration;
 
-    let receipt: ExampleReceipt | undefined;
     try {
       this.continuingRequests.set(requestId, generation);
       // Send only what the user changed. Anything left alone stays exactly as
@@ -745,9 +752,6 @@ export class StoplightController {
           overrides.postData = command.postDataBase64 ?? "";
         }
       }
-      if (hasDraft && confirmExample && this.subscribers.size && isExampleNote(this.state.tabUrl, request)) {
-        receipt = this.startExampleReceipt(pending);
-      }
       await this.deps.debuggerApi.sendCommand(pending.session, "Fetch.continueRequest", {
         requestId,
         ...overrides,
@@ -756,10 +760,8 @@ export class StoplightController {
         return "failed";
       }
       this.pendingRequests.delete(requestId);
-      receipt?.didContinue();
       return "continued";
     } catch (error) {
-      receipt?.finish(null);
       if (isInvalidInterception(error)) {
         // Chrome no longer holds this request: the page cancelled it first.
         return generation === this.sessionGeneration ? "cancelled" : "failed";
@@ -771,35 +773,6 @@ export class StoplightController {
         this.continuingRequests.delete(requestId);
       }
     }
-  }
-
-  private startExampleReceipt({ request, session }: PendingRequest): ExampleReceipt | undefined {
-    const { id, networkId, url } = request;
-    const pageUrl = this.state.tabUrl;
-    const report = (title: string | null) => {
-      this.exampleReceipt = undefined;
-      for (const subscriber of this.subscribers) {
-        subscriber({ type: "exampleReceipt", requestId: id, tabId: session.tabId, title });
-      }
-    };
-    this.exampleReceipt?.finish(null);
-    if (!networkId) {
-      report(null);
-      return undefined;
-    }
-    const receipt = new ExampleReceipt(
-      session, networkId, url,
-      async () => (await this.deps.tabsApi.get(session.tabId))?.url === pageUrl,
-      () => this.deps.debuggerApi.sendCommand(session, "Network.getResponseBody", { requestId: networkId }),
-      report,
-    );
-    this.exampleReceipt = receipt;
-    return receipt;
-  }
-
-  private clearExampleReceipt(): void {
-    this.exampleReceipt?.dispose();
-    this.exampleReceipt = undefined;
   }
 
   private describePausedRequest(paused: PausedRequestEvent, capture: BodyCapture, receivedAtMs: number): RequestRecord {
@@ -1126,6 +1099,7 @@ export class StoplightController {
       requestId?: unknown;
       type?: unknown;
       request?: { url?: unknown; method?: unknown };
+      redirectResponse?: { fromServiceWorker?: unknown };
       response?: { fromServiceWorker?: unknown };
     } | null;
     if (typeof event?.requestId !== "string") {
@@ -1133,34 +1107,28 @@ export class StoplightController {
     }
     const key = networkKey(session, event.requestId);
     if (method === "Network.requestWillBeSent") {
+      if (event.redirectResponse) {
+        // The request that was redirected gets no other response. Its pause stays
+        // noted, because Chrome may already have paused the next request.
+        this.reportIfUnheld(key, event.redirectResponse);
+      }
       const url = typeof event.request?.url === "string" ? event.request.url : "";
       const origin = /^https?:/i.test(url) ? getOrigin(url) : null;
+      const requestMethod = typeof event.request?.method === "string" ? event.request.method : "GET";
+      // A read let through on purpose is not watched, whichever event Chrome sends first.
       if ((event.type === "Fetch" || event.type === "XHR") && origin && this.state.originAllowlist.includes(origin)
-        && this.holdsSession(session) && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
-        this.watchedRequests.set(key, {
-          method: typeof event.request?.method === "string" ? event.request.method : "GET",
-          url,
-        });
+        && this.holdsMethod(requestMethod) && this.holdsSession(session)
+        && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
+        this.watchedRequests.set(key, { method: requestMethod, url });
       } else {
         this.watchedRequests.delete(key);
       }
       return;
     }
     if (method === "Network.responseReceived") {
-      const watched = this.watchedRequests.get(key);
+      this.reportIfUnheld(key, event.response);
       this.watchedRequests.delete(key);
-      const wasPaused = this.pausedNetworkKeys.delete(key);
-      if (watched && !wasPaused) {
-        this.interceptionNotice = {
-          ...this.interceptionNotice,
-          unheldCount: this.interceptionNotice.unheldCount + 1,
-          lastUnheld: {
-            ...watched,
-            reason: event.response?.fromServiceWorker === true ? "serviceWorker" : "notIntercepted",
-          },
-        };
-        this.emitInterceptionNotice();
-      }
+      this.pausedNetworkKeys.delete(key);
       return;
     }
     if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
@@ -1169,8 +1137,33 @@ export class StoplightController {
     }
   }
 
+  private reportIfUnheld(key: string, response?: { fromServiceWorker?: unknown }): void {
+    const watched = this.watchedRequests.get(key);
+    if (!watched || this.pausedNetworkKeys.has(key)) {
+      return;
+    }
+    this.interceptionNotice = {
+      ...this.interceptionNotice,
+      unheldCount: this.interceptionNotice.unheldCount + 1,
+      lastUnheld: {
+        ...watched,
+        reason: response?.fromServiceWorker === true ? "serviceWorker" : "notIntercepted",
+      },
+    };
+    this.emitInterceptionNotice();
+  }
+
   private holdsSession(session: DebuggerTarget): boolean {
     return this.holdingSessions.has(session.sessionId ?? "");
+  }
+
+  /**
+   * Reads (GET, HEAD) are held only while "Also hold reads" is on. Chrome's Fetch
+   * patterns cannot filter by method, so Chrome still pauses a read and Stoplight
+   * continues it at once, unchanged. A CORS preflight (OPTIONS) is always held.
+   */
+  private holdsMethod(method: string): boolean {
+    return this.preferences.holdReads === true || (method !== "GET" && method !== "HEAD");
   }
 
   private markUnavailable(kind: InterceptionNotice["unavailable"][number]): void {
@@ -1223,7 +1216,7 @@ export class StoplightController {
       return false;
     }
 
-    return this.state.originAllowlist.includes(origin);
+    return this.state.originAllowlist.includes(origin) && this.holdsMethod(paused.request.method);
   }
 
   private toSession(source: chrome.debugger.Debuggee): DebuggerTarget {
@@ -1504,10 +1497,19 @@ export class StoplightController {
     }
   }
 
-  private async persistPreferences(): Promise<void> {
-    await this.deps.localStorage.set({
-      [PREFERENCES_STORAGE_KEY]: this.preferences,
+  /**
+   * Saves one write at a time, so none saves over another. A change passed in applies
+   * only once it is saved. updateAllowlist changes this.preferences before the save, and
+   * a failed save does not undo that. The armed session gets the new list only after the save.
+   */
+  private async persistPreferences(change: Partial<StoplightPreferences> = {}): Promise<void> {
+    const write = this.preferencesWrite.catch(() => undefined).then(async () => {
+      const preferences = { ...this.preferences, ...change };
+      await this.deps.localStorage.set({ [PREFERENCES_STORAGE_KEY]: preferences });
+      this.preferences = preferences;
     });
+    this.preferencesWrite = write;
+    await write;
   }
 
   private emitState(): void {

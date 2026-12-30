@@ -411,7 +411,7 @@ function pageHtml() {
           </button>
           <button id="send-bodyless">
             <strong>Send bodyless GET</strong>
-            <span>Continue without inventing a request body.</span>
+            <span>After 0.1.0-alpha.7, turn on Also hold reads first. Continue without inventing a request body.</span>
           </button>
           <button id="send-form">
             <strong>Send multipart form</strong>
