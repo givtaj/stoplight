@@ -1759,6 +1759,60 @@ describe("StoplightController", () => {
         await controller.handleCommand({ type: "updateAllowlist", origins: edited });
         expect(await storedLists(localStorage)).toEqual({ [siteA]: edited });
       });
+
+      it("keeps both lists when two sites save at the same time", async () => {
+        const localStorage = withSiteAList();
+        const { controller } = await armed({ localStorage });
+        const edited = [...listA, "https://cdn.example.com"];
+        await Promise.all([
+          controller.handleCommand({ type: "updateAllowlist", origins: edited, siteOrigin: siteA }),
+          controller.handleCommand({ type: "updateAllowlist", origins: listB, siteOrigin: siteB }),
+        ]);
+        expect(await storedLists(localStorage)).toEqual({ [siteA]: edited, [siteB]: listB });
+      });
+
+      describe("when the save fails", () => {
+        async function afterFailedSave() {
+          const localStorage = withSiteAList();
+          const set = vi.spyOn(localStorage, "set").mockRejectedValueOnce(new Error("Storage quota exceeded"));
+          const { controller } = await armed({ localStorage });
+          const shown: unknown[] = [];
+          controller.subscribe((event) => {
+            if (event.type === "error") shown.push(event.message);
+            if (event.type === "state") shown.push(event.state.originAllowlist);
+          });
+          shown.length = 0;
+          // The panel's port does not wait for a command, so a rejection would reach nobody.
+          await controller.handleCommand({
+            type: "updateAllowlist", origins: [...listA, "https://unsaved.example"], siteOrigin: siteA,
+          }).catch(() => undefined);
+          return { controller, set, shown };
+        }
+
+        it("says so and shows the panel the list the armed session keeps", async () => {
+          const { controller, shown } = await afterFailedSave();
+          expect(shown).toEqual([
+            "Could not save the allowlist: Storage quota exceeded. The list has not changed.",
+            listA,
+          ]);
+          expect(controller.getState()).toMatchObject({ debuggerStatus: "attached", originAllowlist: listA });
+        });
+
+        it("arms the site with its saved list the next time", async () => {
+          const { controller } = await afterFailedSave();
+          await controller.detach("detached_from_panel");
+          await controller.armActiveTab();
+          expect(controller.getState()).toMatchObject({ debuggerStatus: "attached", originAllowlist: listA });
+        });
+
+        it("does not store the list with the next setting that is saved", async () => {
+          const { controller, set } = await afterFailedSave();
+          await controller.handleCommand({ type: "setHoldReads", holdReads: true });
+          expect(set).toHaveBeenLastCalledWith({
+            [PREFERENCES_STORAGE_KEY]: { allowlistsByOrigin: { [siteA]: listA }, holdReads: true },
+          });
+        });
+      });
     });
 
     describe("reads and writes", () => {
