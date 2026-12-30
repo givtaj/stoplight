@@ -157,6 +157,7 @@ npm ci
 npm run typecheck
 npm test
 npm run build
+npx playwright install --no-shell chromium
 npm run test:e2e
 ```
 
@@ -167,6 +168,4 @@ git fetch origin --tags
 python3 scripts/build-release.py origin/master
 ```
 
-It takes a tag or a commit, clones it into a temporary folder, and builds and checks it there as listed above. It needs the exact tool versions written in [the script](scripts/build-release.py) and Rust's `rust-src` component, and stops if one is missing. When every check has passed, `outputs/v<version_name>/` holds the four files of the GitHub release: the ZIP, `SHA256SUMS`, `build-receipt.json` and `package-receipt.json`. The command tags, uploads and publishes nothing.
-
-To compare a published ZIP with its source, from `v0.1.0-alpha.7` on, run the command on its tag. It prints the ZIP's SHA-256 before the browser tests start. A local build is not public-download verification.
+It takes a tag or a commit, clones it into a temporary folder, and builds and checks it there as listed above. It needs the exact tool versions written in [the script](scripts/build-release.py) and Rust's `rust-src` component, and stops if one is missing. The browser tests run in the Chromium that Playwright downloads, about 200 MB the first time, or in the one that `CHROME_EXECUTABLE_PATH` names; the build receipt says which. When every check has passed, `outputs/v<version_name>/` holds the four files of the GitHub release: the ZIP, `SHA256SUMS`, `build-receipt.json` and `package-receipt.json`. The command tags, uploads and publishes nothing, and a local build is not public-download verification.

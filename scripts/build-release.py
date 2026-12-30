@@ -25,7 +25,7 @@ TOOLS = {"rustc": "1.99.1", "wasm-pack": "0.15.0", "node": "22.20.0", "npm": "10
 # The names are those in the published v0.1.0-alpha.7: another name gives another checksum.
 PATH_SETTINGS = [
     "--remap-path-prefix=$HOME=/builder",
-    "--remap-path-prefix=$HOME/.cargo/registry=/cargo",
+    "--remap-path-prefix=$CARGO_HOME/registry=/cargo",
     "--remap-path-prefix=$SYSROOT=/rust/toolchains/stable-aarch64-apple-darwin",
     "--remap-path-prefix=$CLONE=/src",
 ]
@@ -36,6 +36,7 @@ BUILD = [
     "npm run typecheck",
     "npm test",
     "npm run build",
+    "npx playwright install --no-shell chromium",
 ]
 BROWSER_TESTS = "npm run test:e2e"
 
@@ -93,14 +94,16 @@ def main():
 
         dist, result, unpacked = extension / "dist", clone.parent / "result", clone.parent / "unpacked"
         home = str(Path.home())
-        flags = [setting.replace("$HOME", home).replace("$SYSROOT", sysroot).replace("$CLONE", str(clone))
-                 for setting in PATH_SETTINGS]
+        cargo_home = os.environ.get("CARGO_HOME") or f"{home}/.cargo"
+        flags = [setting.replace("$HOME", home).replace("$CARGO_HOME", cargo_home).replace("$SYSROOT", sysroot)
+                 .replace("$CLONE", str(clone)) for setting in PATH_SETTINGS]
         env = {
             **os.environ,
             # These two win over RUSTFLAGS, and over any flags or target folder in Cargo's own settings.
             "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags),
             "CARGO_TARGET_DIR": str(clone / "target"),
             "STOPLIGHT_EXTENSION_PATH": str(unpacked),  # what the browser tests load
+            "PLAYWRIGHT_SKIP_BROWSER_GC": "1",  # or its install deletes browsers of other projects
         }
 
         def run(command):
@@ -115,8 +118,13 @@ def main():
 
         files = {path.relative_to(dist).as_posix(): path for path in sorted(dist.rglob("*")) if path.is_file()}
         for file, path in files.items():
-            if any(private.encode() in path.read_bytes() for private in (home, clone.parent.name)):
+            if any(private.encode() in path.read_bytes() for private in (home, cargo_home, sysroot, clone.parent.name)):
                 stop(f"the built file {file} contains a path of this computer. There is no release.")
+
+        # The browser tests can end differently in another browser, so the receipt names the one they use.
+        find = "process.env.CHROME_EXECUTABLE_PATH || require('@playwright/test').chromium.executablePath()"
+        executable = subprocess.check_output(["node", "-p", find], cwd=extension, env=env, text=True).strip()
+        browser = subprocess.check_output([executable, "--version"], cwd=extension, text=True).strip()
 
         result.mkdir()
         receipt = result / "build-receipt.json"
@@ -125,7 +133,7 @@ def main():
             "source_tree": git("rev-parse", f"{commit}^{{tree}}"),
             "lockfiles": {file: digest(clone / file) for file in ("Cargo.lock", "extension/package-lock.json")},
             "dist_files": {file: digest(path) for file, path in files.items()},
-            "tools": TOOLS,
+            "tools": {**TOOLS, "browser": browser},
             "platform": f"{platform.system()} {platform.machine()}",
             "path_settings": PATH_SETTINGS,
             "checks": [*BUILD, BROWSER_TESTS],  # nobody gets this file unless all of them passed
