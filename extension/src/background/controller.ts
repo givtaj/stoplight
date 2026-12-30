@@ -158,10 +158,10 @@ export class StoplightController {
   private heldRequestCheck: Promise<void> = Promise.resolve();
   private heldRequestCheckQueued = false;
   private interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
-  // Allowlisted Fetch/XHR requests Chrome announced, keyed by debugger session and
-  // network id, and the ones that reached Fetch.requestPaused. A request that gets
-  // a response without ever being paused went out without being held.
-  private readonly watchedRequests = new Map<string, { method: string; url: string }>();
+  // The allowlisted Fetch/XHR request Chrome announced last for each debugger session
+  // and network id, until it is counted or answered. A redirect keeps the network id.
+  private readonly watchedRequests = new Map<string, { method: string; url: string; held: boolean }>();
+  // Requests Chrome paused before it announced them. The announcement uses the key up.
   private readonly pausedNetworkKeys = new Set<string>();
   // Debugger sessions ("" is the tab itself) where Fetch interception is on.
   // Traffic is only watched there, so the moment before Fetch.enable is not
@@ -510,14 +510,14 @@ export class StoplightController {
 
     const paused = params as PausedRequestEvent;
     const session = this.toSession(source);
-    // A redirect keeps the network id, so the method tells its GET from the POST before it.
-    // Known limit: one pause marks the whole redirect chain. If the method stays the same
-    // (a 307, for example) or reads are held too, an unheld request in it can go unreported.
-    if (paused.networkId && this.watchedRequests.get(networkKey(session, paused.networkId))?.method === paused.request.method) {
-      this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
-    } else if (paused.networkId && this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
-      // Chrome can report the pause before Network.requestWillBeSent.
-      this.pausedNetworkKeys.add(networkKey(session, paused.networkId));
+    if (paused.networkId) {
+      const key = networkKey(session, paused.networkId);
+      const watched = this.watchedRequests.get(key);
+      if (watched && !watched.held && watched.method === paused.request.method && watched.url === paused.request.url) {
+        watched.held = true;
+      } else if (this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
+        this.pausedNetworkKeys.add(key);
+      }
     }
 
     if (paused.responseStatusCode !== undefined || !this.shouldPause(paused)) {
@@ -1084,7 +1084,7 @@ export class StoplightController {
   }
 
   /**
-   * Notices allowlisted Fetch/XHR traffic that was answered without ever being
+   * Notices allowlisted Fetch/XHR traffic that went out without ever being
    * paused, so the panel can say so instead of looking like nothing happened.
    */
   private trackUnheldTraffic(session: DebuggerTarget, method: string, params: unknown): void {
@@ -1092,6 +1092,7 @@ export class StoplightController {
       requestId?: unknown;
       type?: unknown;
       request?: { url?: unknown; method?: unknown };
+      redirectHasExtraInfo?: unknown;
       redirectResponse?: { fromServiceWorker?: unknown };
       response?: { fromServiceWorker?: unknown };
     } | null;
@@ -1099,20 +1100,29 @@ export class StoplightController {
       return;
     }
     const key = networkKey(session, event.requestId);
+    if (method === "Network.requestWillBeSentExtraInfo") {
+      // Chrome sends this when a request goes out (118 also when it switches one to
+      // https itself), and a held one is paused before that. Only the id is read.
+      this.reportIfUnheld(key);
+      return;
+    }
     if (method === "Network.requestWillBeSent") {
-      if (event.redirectResponse) {
-        // The request that was redirected gets no other response. Its pause stays
-        // noted, because Chrome may already have paused the next request.
-        this.reportIfUnheld(key, event.redirectResponse);
-      }
       const url = typeof event.request?.url === "string" ? event.request.url : "";
       const origin = /^https?:/i.test(url) ? getOrigin(url) : null;
       const requestMethod = typeof event.request?.method === "string" ? event.request.method : "GET";
+      const allowlisted = origin !== null && this.state.originAllowlist.includes(origin);
+      if (event.redirectResponse) {
+        // Another extension redirects a request before it is sent. It counts only when
+        // it goes on to a website off the allowlist: nothing else would show that it left.
+        const redirectedUnsent = event.redirectHasExtraInfo === false && event.redirectResponse.fromServiceWorker !== true;
+        if (!redirectedUnsent || (origin && !allowlisted)) this.reportIfUnheld(key, event.redirectResponse);
+      }
+      const held = this.pausedNetworkKeys.delete(key);
       // A read let through on purpose is not watched, whichever event Chrome sends first.
-      if ((event.type === "Fetch" || event.type === "XHR") && origin && this.state.originAllowlist.includes(origin)
+      if ((event.type === "Fetch" || event.type === "XHR") && allowlisted
         && this.holdsMethod(requestMethod) && this.holdsSession(session)
         && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
-        this.watchedRequests.set(key, { method: requestMethod, url });
+        this.watchedRequests.set(key, { method: requestMethod, url, held });
       } else {
         this.watchedRequests.delete(key);
       }
@@ -1132,14 +1142,17 @@ export class StoplightController {
 
   private reportIfUnheld(key: string, response?: { fromServiceWorker?: unknown }): void {
     const watched = this.watchedRequests.get(key);
-    if (!watched || this.pausedNetworkKeys.has(key)) {
+    if (!watched || watched.held) {
       return;
     }
+    // Its response must not count it again.
+    this.watchedRequests.delete(key);
     this.interceptionNotice = {
       ...this.interceptionNotice,
       unheldCount: this.interceptionNotice.unheldCount + 1,
       lastUnheld: {
-        ...watched,
+        method: watched.method,
+        url: watched.url,
         reason: response?.fromServiceWorker === true ? "serviceWorker" : "notIntercepted",
       },
     };
