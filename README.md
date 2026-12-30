@@ -1,5 +1,7 @@
 # Stoplight — Chrome request editor
 
+For people who test a web app by hand and want to know what the server does when one request is changed.
+
 [Website](https://stoplight.givtaj.workers.dev/) · [Case study](https://givtaj.github.io/projects/stoplight/)
 
 Pause an outgoing Fetch or XHR write, such as a `POST`, in one Chrome tab. Inspect its headers and body in the side panel, edit a JSON field, and continue the request. Holding only writes is the default from the first release after 0.1.0-alpha.7. Versions up to 0.1.0-alpha.7 hold reads (`GET` and `HEAD`) too.
@@ -169,3 +171,9 @@ python3 scripts/build-release.py origin/master
 ```
 
 It takes a tag or a commit, clones it into a temporary folder, and builds and checks it there as listed above. It needs the exact tool versions written in [the script](scripts/build-release.py) and Rust's `rust-src` component, and stops if one is missing. For the browser tests it downloads Playwright's Chromium, about 200 MB the first time. If `CHROME_EXECUTABLE_PATH` names a Chromium that is there already, it uses that one and downloads none. The build receipt says which one ran. When every check has passed, `outputs/v<version_name>/` holds the four files of the GitHub release: the ZIP, `SHA256SUMS`, `build-receipt.json` and `package-receipt.json`. The command tags, uploads and publishes nothing, and a local build is not public-download verification.
+
+## Questions and problems
+
+[Open an issue on GitHub](https://github.com/givtaj/stoplight/issues/new). Everyone can read it, so leave out passwords and private data.
+
+We read every message, but we can't promise an answer or a date.
