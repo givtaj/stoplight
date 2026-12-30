@@ -36,8 +36,8 @@ BUILD = [
     "npm run typecheck",
     "npm test",
     "npm run build",
-    "npx playwright install --no-shell chromium",
 ]
+BROWSER_INSTALL = "npx playwright install --no-shell chromium"
 BROWSER_TESTS = "npm run test:e2e"
 
 
@@ -122,8 +122,11 @@ def main():
                 stop(f"the built file {file} contains a path of this computer. There is no release.")
 
         # The browser tests can end differently in another browser, so the receipt names the one they use.
-        find = "process.env.CHROME_EXECUTABLE_PATH || require('@playwright/test').chromium.executablePath()"
-        executable = subprocess.check_output(["node", "-p", find], cwd=extension, env=env, text=True).strip()
+        executable = os.environ.get("CHROME_EXECUTABLE_PATH")
+        if not executable:
+            run(BROWSER_INSTALL)
+            find = "require('@playwright/test').chromium.executablePath()"
+            executable = subprocess.check_output(["node", "-p", find], cwd=extension, text=True).strip()
         browser = subprocess.check_output([executable, "--version"], cwd=extension, text=True).strip()
 
         result.mkdir()
