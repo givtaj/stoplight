@@ -1649,6 +1649,44 @@ describe("StoplightController", () => {
       expect(errors).toEqual([]);
     });
 
+    it("drops a request that the page cancels while it is on its way into the queue", async () => {
+      const { controller, errors } = await armed();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method, params) => {
+        if (method === "Fetch.getResponseBody") throw params?.requestId === "cancelled" ? invalidInterception() : stillPaused();
+        return undefined;
+      });
+
+      // Chrome sends these without waiting for Stoplight.
+      await Promise.all([
+        controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("first")),
+        controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("cancelled")),
+        controller.handleDebuggerEvent(source, "Network.loadingFailed", {
+          requestId: "network-cancelled", type: "Fetch", canceled: true, errorText: "net::ERR_ABORTED",
+        }),
+      ]);
+
+      expect(controller.getState().queue.map(({ id }) => id)).toEqual(["first"]);
+      expect(errors).toEqual([]);
+    });
+
+    it("drops a request that Chrome reports as cancelled before it reports it as held", async () => {
+      vi.useFakeTimers();
+      const { controller, errors } = await armed();
+      debuggerApi.sendCommand.mockImplementation(async (_target, method) => {
+        if (method === "Fetch.getResponseBody") throw invalidInterception();
+        return undefined;
+      });
+
+      await controller.handleDebuggerEvent(source, "Network.loadingFailed", {
+        requestId: "network-cancelled", type: "Fetch", canceled: true, errorText: "net::ERR_ABORTED",
+      });
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("cancelled"));
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(controller.getState().queue).toEqual([]);
+      expect(errors).toEqual([]);
+    });
+
     it("drops held requests after a reload or navigation that Chrome reports no failure for", async () => {
       const { controller, errors } = await armed();
       await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("old-page"));

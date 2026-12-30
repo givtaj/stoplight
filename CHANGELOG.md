@@ -14,7 +14,7 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 - The option **Show the saved title from TestYard’s POST reply** is gone. The practice page shows the title its server received, so the side panel no longer reads that reply.
 - A request with a control character in a header value can be compared and edited. Until now Stoplight could not compare such a request and refused every edit, also one to the body alone.
 - When Stoplight cannot save the origin allowlist, the side panel says why and the list stays as it was. Until now a failed save showed nothing, and the list that was not saved could still be used the next time you armed that site.
-- A request that the page cancels no longer stays in the queue now and then. Chrome can report the cancellation a moment before it lets the request go, so Stoplight now looks a second time, two seconds later.
+- A request that the page cancels now always leaves the queue by itself. Until now it could stay there until you chose a Continue button, most often when a page cancelled several requests right after it sent them. Nothing was sent.
 
 ## [0.1.0-alpha.7] - 2026-12-12
 
