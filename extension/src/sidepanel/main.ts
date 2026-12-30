@@ -1,7 +1,7 @@
 import "./styles.css";
 
 import { EMPTY_INTERCEPTION_NOTICE, EMPTY_SESSION_STATE, PORT_NAME, type InterceptionNotice, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
-import { allowlistSiteOrigin, formatJsonBody, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
+import { allowlistSiteOrigin, formatJsonBody, isBodyEdited, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
 import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
@@ -672,7 +672,7 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
-  const bodyChanged = normalizeNewlines(formatJsonBody(request.body)) !== refs.bodyEditor.value;
+  const bodyChanged = isBodyEdited(refs.bodyEditor.value, request.body);
   refs.restoreBodyButton.disabled = !canEditBody(request) || !bodyChanged;
   refs.continueEditedButton.disabled = !canContinueEdited(request);
   const highlightEdit = Boolean(diff?.hasChanges) && !refs.continueEditedButton.disabled;
@@ -702,6 +702,8 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
     return null;
   }
 
+  // Compare with the original in the draft's own form: on its one line, or spread over several.
+  const originalText = draft.bodyText.includes("\n") ? formatJsonBody(request.body) : request.body.text;
   try {
     return wasmApi.computeDiff({
       originalHeaders: request.headers,
@@ -709,7 +711,7 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
       // The body editor reports every line break as LF, so compare on those terms.
       originalBody: {
         ...request.body,
-        text: normalizeNewlines(formatJsonBody(request.body)),
+        text: normalizeNewlines(originalText),
       },
       editedBody: {
         ...request.body,
