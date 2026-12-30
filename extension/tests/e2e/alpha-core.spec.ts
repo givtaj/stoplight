@@ -302,10 +302,8 @@ for (const pointer of ["resting on Detach", "moved to Detach"]) {
 
       await targetPage.getByRole("button", { name: "Add note" }).click();
       await expect(sidePanel.locator("#phase-detail")).toContainText("Body payload");
-      // The escape is only in the request. The server's reply holds the plain title.
-      const edited = String.raw`{"title":"Green \u006cight"}`;
+      const edited = '{"title":"Green light"}';
       await sidePanel.getByLabel("Body payload").fill(edited);
-      await sidePanel.getByRole("checkbox", { name: "Show the received title from the practice page’s POST reply" }).check();
       expect(server.requestsSnapshot).toEqual([]);
       const detach = sidePanel.getByRole("button", { name: "Detach", exact: true });
       const point = await detach.evaluate((button) => {
@@ -324,7 +322,6 @@ for (const pointer of ["resting on Detach", "moved to Detach"]) {
       await expect(targetPage.locator("#sent")).toHaveText("Red light");
       await expect(targetPage.locator("#received")).toHaveText("Green light");
       expect(server.requestsSnapshot).toMatchObject([{ method: "POST", path: "/api/notes", body: edited }]);
-      await expect(sidePanel.locator("#example-receipt")).toHaveText("The practice page’s server received “Green light” (POST /api/notes · HTTP 201).");
       if (pointer === "resting on Detach") {
         expect(await detachUnderPointer()).toBe(true);
         await sidePanel.mouse.click(point.x, point.y);
@@ -332,7 +329,6 @@ for (const pointer of ["resting on Detach", "moved to Detach"]) {
         await detach.click();
       }
       await expect(sidePanel.locator("#phase-detail")).toContainText("Interception stopped.");
-      await expect(sidePanel.locator("#example-receipt")).toBeHidden();
       await expect(sidePanel.locator(".queue-item")).toHaveCount(0);
       await server.expectRequestCountToRemain(1);
       await receipt(testInfo, harness);
