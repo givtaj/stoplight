@@ -5,6 +5,7 @@ import {
   allowlistSiteOrigin,
   formatJsonBody,
   httpOrigin,
+  isBodyEdited,
   normalizeNewlines,
   normalizeOrigins,
   parseHeaderText,
@@ -21,6 +22,17 @@ describe("shared utils", () => {
       { name: "content-type", value: "application/json" },
       { name: "x-debug", value: "1" },
     ]);
+  });
+
+  it("refuses only the characters in a header value that a page cannot send", () => {
+    for (const code of [...Array(32).keys(), 0x7f]) {
+      const value = `a${String.fromCharCode(code)}b`;
+      if (value === "a\0b" || value === "a\rb" || value === "a\nb") {
+        expect(() => parseHeaderText(`x-test: ${value}`)).toThrow();
+      } else {
+        expect(parseHeaderText(`x-test: ${value}`)).toEqual([{ name: "x-test", value }]);
+      }
+    }
   });
 
   it("normalizes origins and drops invalid rows", () => {
@@ -90,6 +102,20 @@ describe("shared utils", () => {
     for (const kind of ["text", "formUrlEncoded", "xml", "unknown"] as const) {
       expect(formatJsonBody({ kind, text: '{"a":1}' })).toBe('{"a":1}');
     }
+  });
+
+  it("counts a body as edited only when more than its line breaks or the spread of one-line JSON differ", () => {
+    const json = { kind: "json" as const, text: '{"a":1,"b":[2]}' };
+    expect(isBodyEdited(formatJsonBody(json), json)).toBe(false);
+    expect(isBodyEdited(json.text, json)).toBe(false);
+    expect(isBodyEdited('{"a":1, "b":[2]}', json)).toBe(true);
+    expect(isBodyEdited('{"a":1,"b":[3]}', json)).toBe(true);
+    expect(isBodyEdited("", json)).toBe(true);
+
+    const lines = { kind: "text" as const, text: "a\r\nb" };
+    expect(isBodyEdited("a\nb", lines)).toBe(false);
+    expect(isBodyEdited("a\r\nb", lines)).toBe(false);
+    expect(isBodyEdited("a\nb\n", lines)).toBe(true);
   });
 
   it("treats header drafts as unchanged only when names, values and order match", () => {
