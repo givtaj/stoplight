@@ -274,6 +274,7 @@ describe("StoplightController", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -1623,6 +1624,29 @@ describe("StoplightController", () => {
       expect(errors).toEqual([]);
       await controller.handleCommand({ type: "continueUnchanged", requestId: "keepalive" });
       expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "keepalive" }]);
+    });
+
+    it("looks a second time when Chrome reports an abort before it lets the request go", async () => {
+      vi.useFakeTimers();
+      const { controller, errors } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("aborted"));
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("keepalive"));
+      let gone = false;
+      debuggerApi.sendCommand.mockImplementation(async (_target, method, params) => {
+        if (method === "Fetch.getResponseBody") throw gone && params?.requestId === "aborted" ? invalidInterception() : stillPaused();
+        return undefined;
+      });
+
+      for (const id of ["aborted", "keepalive"]) {
+        await controller.handleDebuggerEvent(source, "Network.loadingFailed", {
+          requestId: `network-${id}`, type: "Fetch", canceled: true, errorText: "net::ERR_ABORTED",
+        });
+      }
+      gone = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(controller.getState().queue.map(({ id }) => id)).toEqual(["keepalive"]);
+      expect(errors).toEqual([]);
     });
 
     it("drops held requests after a reload or navigation that Chrome reports no failure for", async () => {

@@ -32,6 +32,7 @@ const CDP_PROTOCOL_VERSION = "1.3";
 const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
 // After a page load, an old page with a slow unload handler can let go of its
 // requests a little later. Held requests are re-checked for this long.
+// It is also the time until a second look at an aborted request.
 const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 const MAX_TRACKED_FETCH_CALLS = 500;
 
@@ -946,10 +947,14 @@ export class StoplightController {
     if (!finished) {
       return;
     }
-    const failedWhileHeld = method === "Network.loadingFailed"
-      && Array.from(this.pendingRequests.values()).some(({ request }) => request.networkId === networkId);
+    const isHeld = () => Array.from(this.pendingRequests.values()).some(({ request }) => request.networkId === networkId);
+    const failedWhileHeld = method === "Network.loadingFailed" && isHeld();
     if (failedWhileHeld || (this.pendingRequests.size && this.now() <= this.recheckHeldUntilMs)) {
       await this.discardCancelledRequests();
+    }
+    // Chrome can report an abort a moment before it lets the request go, so look a second time.
+    if (failedWhileHeld && isHeld()) {
+      setTimeout(() => void this.discardCancelledRequests(), CANCELLED_REQUEST_RECHECK_MS);
     }
   }
 
