@@ -1,13 +1,15 @@
 import "./styles.css";
 
 import { EMPTY_INTERCEPTION_NOTICE, EMPTY_SESSION_STATE, PORT_NAME, type InterceptionNotice, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
-import { allowlistSiteOrigin, formatJsonBody, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
+import { allowlistSiteOrigin, formatJsonBody, isBodyEdited, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
 import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
 type DraftState = {
   headerText: string;
   bodyText: string;
+  // Whether the draft differs from its request. Kept here so the queue needs no diff per row.
+  edited: boolean;
 };
 
 // The panel selects the next held request as soon as one is sent. A second press
@@ -114,7 +116,6 @@ appRoot.innerHTML = `
           </div>
         </div>
         <div id="interception-notice" class="notice interception-notice" hidden></div>
-        <p id="example-receipt" class="example-receipt" role="status" hidden></p>
         <div id="queue-list" class="queue-list"></div>
         <p id="queue-hint" class="hint queue-hint" hidden>Play All sends originals in order and discards drafts.</p>
       </section>
@@ -149,10 +150,6 @@ appRoot.innerHTML = `
             <textarea id="headers-editor" aria-label="Raw headers" rows="4" autocomplete="off" spellcheck="false"></textarea>
           </details>
           <p id="diff-summary" class="diff-summary">No request selected.</p>
-          <label id="example-confirm-label" class="example-confirm" hidden>
-            <input id="example-confirm" type="checkbox">
-            Show the saved title from TestYard’s POST reply
-          </label>
         </div>
         <div class="detail-actions">
           <button id="continue-unchanged-button" class="button secondary">Continue Unchanged</button>
@@ -163,9 +160,9 @@ appRoot.innerHTML = `
     <details class="disclosure example-guide">
       <summary>Try an example edit</summary>
       <ol>
-        <li>Open <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">TestYard Notes</a>. Choose <strong>Quick login (demo account)</strong> if prompted. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
-        <li>On the website, type <code>Red light</code> in <strong>Title</strong> and choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only the title to <code>Green light</code>.</li>
-        <li>Select <strong>Show the saved title from TestYard’s POST reply</strong> and choose <strong>Continue Edited</strong>. Read the saved title in the queue and the refreshed list on the website, then choose <strong>Detach</strong>.</li>
+        <li>Open the <a href="${NOTES_EXAMPLE_PAGE}" target="_blank" rel="noopener noreferrer">practice page</a>. In Stoplight, check the target and choose <strong>Arm Current Tab</strong>.</li>
+        <li>On the page, choose <strong>Add note</strong>. In Stoplight’s <strong>Body payload</strong>, change only <code>Red light</code> to <code>Green light</code>.</li>
+        <li>Choose <strong>Continue Edited</strong>. The page shows what it sent and what the server received. Then choose <strong>Detach</strong>.</li>
       </ol>
     </details>
     <label class="hold-reads"><input id="hold-reads" type="checkbox"> Also hold reads (GET, HEAD)</label>
@@ -191,13 +188,11 @@ const refs = {
   playAllButton: query<HTMLButtonElement>("#play-all-button"),
   sessionContext: query<HTMLElement>("#session-context"),
   detailPanel: query<HTMLElement>(".detail-panel"),
-  exampleConfirmLabel: query<HTMLLabelElement>("#example-confirm-label"),
-  exampleConfirm: query<HTMLInputElement>("#example-confirm"),
-  exampleReceipt: query<HTMLParagraphElement>("#example-receipt"),
   interceptionNotice: query<HTMLDivElement>("#interception-notice"),
   serviceWorkerHint: query<HTMLSpanElement>("#service-worker-hint"),
   queueHint: query<HTMLElement>("#queue-hint"),
   payloadField: query<HTMLElement>("#payload-field"),
+  headerSettings: query<HTMLElement>("#header-settings"),
   tabTitle: query<HTMLElement>("#tab-title"),
   tabUrl: query<HTMLElement>("#tab-url"),
   armTargetTitle: query<HTMLElement>("#arm-target-title"),
@@ -227,9 +222,8 @@ let wasmApi: StoplightWasmApi | null = null;
 let state: SessionState = EMPTY_SESSION_STATE;
 let interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
 let selectedRequestId: string | null = null;
+let shownRequestId: string | null = null;
 let comparisonId: string | null = null;
-let confirmableRequestId: string | null = null;
-let expectedReceipt: { requestId: string; tabId: number } | null = null;
 const drafts = new Map<string, DraftState>();
 let port: chrome.runtime.Port | null = null;
 let reconnectTimerId: number | null = null;
@@ -288,18 +282,11 @@ refs.continueEditedButton.addEventListener("click", (event) => {
   }
 
   const draft = ensureDraft(request);
-  const confirmExample = refs.exampleConfirm.checked && confirmableRequestId === request.id;
-  if (confirmExample && state.tabId !== null) {
-    expectedReceipt = { requestId: request.id, tabId: state.tabId };
-    refs.exampleReceipt.textContent = "Waiting for TestYard’s reply to the note POST…";
-    refs.exampleReceipt.hidden = false;
-  }
   send({
     type: "continueRequest",
     requestId: request.id,
     headerText: draft.headerText,
     bodyText: draft.bodyText,
-    confirmExample,
   });
 });
 
@@ -320,7 +307,7 @@ refs.queueList.addEventListener("click", (event) => {
   render();
 });
 
-refs.headersEditor.addEventListener("input", () => {
+refs.headerSettings.addEventListener("input", () => {
   const request = getSelectedRequest();
   if (!request) {
     return;
@@ -357,7 +344,7 @@ refs.restoreBodyButton.addEventListener("click", () => {
   refs.bodyEditor.focus();
 });
 
-refs.bodyEditor.addEventListener("input", () => {
+refs.payloadField.addEventListener("input", () => {
   const request = getSelectedRequest();
   if (request) updateBodyDraft(request);
 });
@@ -392,9 +379,6 @@ function connectPort(): void {
       if (event.type === "state") {
         reconnectAttempts = 0;
         state = event.state;
-        if (expectedReceipt && (state.tabId !== expectedReceipt.tabId || state.debuggerStatus === "detached")) {
-          clearExampleReceipt();
-        }
         reconcileDrafts();
         connectionMessage = null;
         renderBanner();
@@ -413,16 +397,6 @@ function connectPort(): void {
         return;
       }
 
-      if (event.type === "exampleReceipt") {
-        if (expectedReceipt?.requestId === event.requestId && expectedReceipt.tabId === event.tabId) {
-          refs.exampleReceipt.textContent = event.title === null
-            ? "Saved title unavailable. Check the result on TestYard. If a refresh GET is held, choose Continue Unchanged."
-            : `TestYard saved “${event.title}” (POST /api/notes · HTTP 201).`;
-        }
-        return;
-      }
-
-      if (state.queue.some((request) => request.id === expectedReceipt?.requestId)) clearExampleReceipt();
       showBanner(event.message);
     });
 
@@ -448,7 +422,6 @@ function connectPort(): void {
 }
 
 function scheduleReconnect(message?: string | null): void {
-  clearExampleReceipt();
   if (reconnectTimerId !== null) {
     return;
   }
@@ -516,6 +489,12 @@ function render(): void {
     ? `Saved for pages on ${allowlistSite}.`
     : "Open a website tab to save a list for its site.";
 
+  renderQueue();
+  renderDetail();
+  renderRequestPhase();
+}
+
+function renderQueue(): void {
   const focusedId = document.activeElement instanceof HTMLButtonElement
     ? document.activeElement.dataset.requestId
     : undefined;
@@ -524,7 +503,7 @@ function render(): void {
     ? state.queue
         .map((request) => {
           const selected = request.id === selectedRequestId;
-          const preflight = Boolean(corsPreflightMethod(request));
+          const mark = corsPreflightMethod(request) ? "CORS preflight" : drafts.get(request.id)?.edited ? "Edited" : null;
           const kind = request.body.kind === "empty" && request.body.captureStatus === "unavailable"
             ? "No preview"
             : request.body.kind;
@@ -536,7 +515,7 @@ function render(): void {
                 <span class="queue-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
               </span>
               <span class="queue-format">
-                <span class="kind${preflight ? " preflight" : ""}">${preflight ? "CORS preflight" : escapeHtml(kind)}</span>
+                <span class="kind${mark ? " mark" : ""}">${mark ?? escapeHtml(kind)}</span>
                 <span class="transport">${escapeHtml(request.resourceType)}</span>
               </span>
             </button>
@@ -547,9 +526,6 @@ function render(): void {
   if (focusedId) {
     refs.queueList.querySelector<HTMLButtonElement>(`[data-request-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
   }
-
-  renderDetail();
-  renderRequestPhase();
 }
 
 function renderArmTarget(): void {
@@ -578,18 +554,24 @@ function renderRequestPhase(): void {
   refs.phaseDetail.textContent = phase.detail;
 }
 
+/** Puts a new copy in the field's place, with the size the user gave the field. */
+function renewField(field: HTMLTextAreaElement): HTMLTextAreaElement {
+  const fresh = field.cloneNode() as HTMLTextAreaElement;
+  field.replaceWith(fresh);
+  return fresh;
+}
+
 function renderDetail(): void {
   const request = getSelectedRequest();
+  // Each request gets its own text fields. They stay while it is on screen.
+  if (shownRequestId !== selectedRequestId) {
+    shownRequestId = selectedRequestId;
+    refs.headersEditor = renewField(refs.headersEditor);
+    refs.bodyEditor = renewField(refs.bodyEditor);
+  }
   if (comparisonId !== null && (!request || comparisonId !== request.id || !canEditBody(request))) {
     showComparison(null);
   }
-  const exampleId = request && isExampleNote(state.tabUrl, request) ? request.id : null;
-  if (exampleId !== confirmableRequestId) {
-    refs.exampleConfirm.checked = false;
-    confirmableRequestId = exampleId;
-    if (exampleId && expectedReceipt?.requestId !== exampleId) clearExampleReceipt();
-  }
-  refs.exampleConfirmLabel.hidden = !exampleId;
   refs.detailPanel.hidden = !request;
   const preflightMethod = request && corsPreflightMethod(request);
   refs.preflightHint.hidden = !preflightMethod;
@@ -604,8 +586,8 @@ function renderDetail(): void {
     refs.detailMeta.innerHTML = `<div class="empty-state">No paused request is selected.</div>`;
     refs.headersEditor.value = "";
     refs.bodyEditor.value = "";
-    refs.headersEditor.disabled = true;
-    refs.bodyEditor.disabled = true;
+    refs.headersEditor.readOnly = true;
+    refs.bodyEditor.readOnly = true;
     refs.bodyHint.textContent = "";
     refs.continueUnchangedButton.disabled = true;
     refs.continueEditedButton.disabled = true;
@@ -627,10 +609,11 @@ function renderDetail(): void {
     <span class="detail-origin">${escapeHtml(request.origin ?? "Unknown origin")}</span>
   `;
   refs.payloadField.hidden = !bodyEditable && !body.text && (unavailable || Boolean(preflightMethod));
-  refs.headersEditor.disabled = !headersEditable;
+  // Read-only, not disabled: the keyboard can still reach, select and copy the text.
+  refs.headersEditor.readOnly = !headersEditable;
   refs.compareButton.hidden = !bodyEditable;
   refs.restoreBodyButton.hidden = !bodyEditable;
-  refs.bodyEditor.disabled = !bodyEditable;
+  refs.bodyEditor.readOnly = !bodyEditable;
   refs.headersEditor.value = draft.headerText;
   refs.bodyEditor.value = draft.bodyText;
   refs.bodyHint.textContent = bodyEditable ? "" : body.reason ?? "This body is inspect-only.";
@@ -689,8 +672,8 @@ function corsPreflightMethod(request: RequestRecord): string | null {
 
 function renderDiff(request: RequestRecord): void {
   const diff = computeDraftDiff(request);
-  refs.restoreBodyButton.disabled = !canEditBody(request)
-    || normalizeNewlines(formatJsonBody(request.body)) === refs.bodyEditor.value;
+  const bodyChanged = isBodyEdited(refs.bodyEditor.value, request.body);
+  refs.restoreBodyButton.disabled = !canEditBody(request) || !bodyChanged;
   refs.continueEditedButton.disabled = !canContinueEdited(request);
   const highlightEdit = Boolean(diff?.hasChanges) && !refs.continueEditedButton.disabled;
   const highlightOriginal = diff !== null && !diff.hasChanges;
@@ -698,11 +681,17 @@ function renderDiff(request: RequestRecord): void {
   refs.continueEditedButton.classList.toggle("secondary", !highlightEdit);
   refs.continueUnchangedButton.classList.toggle("primary", highlightOriginal);
   refs.continueUnchangedButton.classList.toggle("secondary", !highlightOriginal);
+  // Without a diff, such as after a header line with no colon, the text itself decides.
+  const draft = ensureDraft(request);
+  const edited = diff?.hasChanges ?? (bodyChanged || draft.headerText !== request.headerText);
+  if (draft.edited !== edited) {
+    draft.edited = edited;
+    renderQueue();
+  }
   if (!wasmApi) {
     refs.diffSummary.textContent = "WASM core is still loading.";
     return;
   }
-
   refs.diffSummary.classList.toggle("changed", Boolean(diff?.hasChanges));
   refs.diffSummary.textContent = diff?.summary ?? "Could not compute the request diff.";
 }
@@ -713,6 +702,8 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
     return null;
   }
 
+  // Compare with the original in the draft's own form: on its one line, or spread over several.
+  const originalText = draft.bodyText.includes("\n") ? formatJsonBody(request.body) : request.body.text;
   try {
     return wasmApi.computeDiff({
       originalHeaders: request.headers,
@@ -720,7 +711,7 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
       // The body editor reports every line break as LF, so compare on those terms.
       originalBody: {
         ...request.body,
-        text: normalizeNewlines(formatJsonBody(request.body)),
+        text: normalizeNewlines(originalText),
       },
       editedBody: {
         ...request.body,
@@ -757,7 +748,7 @@ function requestPhaseView(): { label: string; detail: string; tone: string } {
     }
     if (isExampleNote(state.tabUrl, selectedRequest)) {
       return diff.hasChanges
-        ? { label: "edited, held", detail: "Select Show the saved title, then choose Continue Edited to see TestYard’s reply here.", tone: "warn" }
+        ? { label: "edited, held", detail: "Choose Continue Edited, then look at the practice page.", tone: "warn" }
         : { label: "held", detail: "Change the title from Red light to Green light in Body payload below.", tone: "warn" };
     }
     if (diff.hasChanges) {
@@ -872,12 +863,6 @@ function getSelectedRequest(): RequestRecord | null {
   return state.queue.find((request) => request.id === selectedRequestId) ?? null;
 }
 
-function clearExampleReceipt(): void {
-  expectedReceipt = null;
-  refs.exampleReceipt.hidden = true;
-  refs.exampleReceipt.textContent = "";
-}
-
 function ensureDraft(request: RequestRecord): DraftState {
   const existing = drafts.get(request.id);
   if (existing) {
@@ -887,6 +872,7 @@ function ensureDraft(request: RequestRecord): DraftState {
   const draft: DraftState = {
     headerText: request.headerText,
     bodyText: formatJsonBody(request.body),
+    edited: false,
   };
   drafts.set(request.id, draft);
   return draft;

@@ -53,7 +53,7 @@ async function openPanel(context: BrowserContext, extensionId: string): Promise<
 async function arm(panel: Page, target: Page, origin: string): Promise<void> {
   await target.bringToFront();
   await panel.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(panel.locator("#arm-target-url")).toContainText(origin);
+  await expect(panel.locator("#arm-target-url")).toHaveText(target.url());
   await armCurrentTabFromSidePanel(panel, origin);
 }
 
@@ -189,7 +189,8 @@ test.describe("Developer alpha lifecycle and retention", () => {
       const afterClose = await readStorage(sidePanel);
       expect(JSON.stringify(afterClose)).not.toContain(SYNTHETIC_BODY);
       const replacement = await context.newPage();
-      await replacement.goto(server.url("/"));
+      // Its own address shows when the panel has moved on from the closed tab.
+      await replacement.goto(server.url("/?tab=replacement"));
       const normal = await startFixtureRequest(replacement, { url: "/api/new-tab-unarmed" });
       expect(await waitForFixtureRequest(replacement, normal)).toMatchObject({ ok: true, status: 200 });
       await assertRearmWorks(sidePanel, replacement, server.origin);
@@ -296,6 +297,11 @@ test.describe("Developer alpha lifecycle and retention", () => {
       await sidePanel.locator("#detach-button").click();
       expect(await waitForFixtureRequest(targetPage, held)).toMatchObject({ ok: true, status: 200 });
       await waitForText(sidePanel, "#status-pill", "detached");
+      // Current Chrome starts an unpacked extension again after a reload only while Developer mode is on.
+      const extensionsPage = await context.newPage();
+      await extensionsPage.goto("chrome://extensions");
+      await extensionsPage.evaluate("chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true })");
+      await extensionsPage.close();
       const belongsToExtension = (worker: Worker) => worker.url().startsWith(`chrome-extension://${extensionId}/`);
       const previousWorker = context.serviceWorkers().find(belongsToExtension)
         ?? await context.waitForEvent("serviceworker", { predicate: belongsToExtension, timeout: 5000 });

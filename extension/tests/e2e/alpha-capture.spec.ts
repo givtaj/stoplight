@@ -43,9 +43,9 @@ test("B6 oversized textual capture stays inspect-only and preserves the full ori
     expect(server.requestsSnapshot).toHaveLength(0);
     expect(completed).toHaveLength(0);
     await expect(sidePanel.locator("#body-hint")).toContainText("truncated");
-    await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+    await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
     // Headers stay editable when only the body is inspect-only.
-    await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
+    await expect(sidePanel.locator("#headers-editor")).toBeEditable();
     await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
     await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
     const preview = await sidePanel.locator("#body-editor").inputValue();
@@ -187,9 +187,9 @@ test("B6 unavailable streaming capture is visibly inspect-only and forwards orig
     // Captured requests are kept in memory only, so the panel is the place to check.
     await expect(sidePanel.locator("#body-editor")).toHaveValue("");
     await expect(sidePanel.locator("#body-hint")).toContainText(/unavailable/i);
-    await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+    await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
     // Headers stay editable when only the body is inspect-only.
-    await expect(sidePanel.locator("#headers-editor")).toBeEnabled();
+    await expect(sidePanel.locator("#headers-editor")).toBeEditable();
     await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
     await expect(sidePanel.locator("#continue-unchanged-button")).toBeEnabled();
     await server.expectRequestCountToRemain(0);
