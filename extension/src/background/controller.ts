@@ -582,10 +582,15 @@ export class StoplightController {
     const currentSiteOrigin = httpOrigin(siteOrigin) ?? allowlistSiteOrigin(this.state);
 
     if (currentSiteOrigin) {
-      this.preferences.allowlistsByOrigin[currentSiteOrigin] = nextAllowlist.length
-        ? nextAllowlist
-        : [currentSiteOrigin];
-      await this.persistPreferences();
+      const list = nextAllowlist.length ? nextAllowlist : [currentSiteOrigin];
+      try {
+        await this.persistPreferences({ allowlistsByOrigin: { [currentSiteOrigin]: list } });
+      } catch (error) {
+        this.emitError(`Could not save the allowlist: ${toErrorMessage(error)}. The list has not changed.`);
+        // Puts the panel's box back to the unchanged list.
+        this.emitState();
+        return;
+      }
     }
 
     await this.transition({
@@ -1504,13 +1509,16 @@ export class StoplightController {
   }
 
   /**
-   * Saves one write at a time, so none saves over another. A change passed in applies
-   * only once it is saved. updateAllowlist changes this.preferences before the save, and
-   * a failed save does not undo that. The armed session gets the new list only after the save.
+   * Saves one write at a time, so none saves over another. A change applies only once
+   * it is saved. The lists of sites it does not name stay as they are.
    */
-  private async persistPreferences(change: Partial<StoplightPreferences> = {}): Promise<void> {
+  private async persistPreferences(change: Partial<StoplightPreferences>): Promise<void> {
     const write = this.preferencesWrite.catch(() => undefined).then(async () => {
-      const preferences = { ...this.preferences, ...change };
+      const preferences = {
+        ...this.preferences,
+        ...change,
+        allowlistsByOrigin: { ...this.preferences.allowlistsByOrigin, ...change.allowlistsByOrigin },
+      };
       await this.deps.localStorage.set({ [PREFERENCES_STORAGE_KEY]: preferences });
       this.preferences = preferences;
     });

@@ -13,6 +13,7 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 - The first walkthrough has a [practice page](https://stoplight-practice.givtaj.workers.dev/) of its own, with no login and no other site. It sends one note and shows the title it sent beside the title its server received. **Try an example edit** in the side panel links to it. [Try it with a note](README.md#try-it-with-a-note)
 - The option **Show the saved title from TestYard’s POST reply** is gone. The practice page shows the title its server received, so the side panel no longer reads that reply.
 - A request with a control character in a header value can be compared and edited. Until now Stoplight could not compare such a request and refused every edit, also one to the body alone.
+- When Stoplight cannot save the origin allowlist, the side panel says why and the list stays as it was. Until now a failed save showed nothing, and the list that was not saved could still be used the next time you armed that site.
 - The notice about requests sent without being held now counts each call on its own. It no longer names a call that another extension redirected before it was sent, and it no longer misses a call in a redirect chain or one that gets no answer.
 
 ## [0.1.0-alpha.7] - 2026-12-12

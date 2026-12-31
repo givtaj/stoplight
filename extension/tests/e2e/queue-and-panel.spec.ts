@@ -479,6 +479,42 @@ test.describe("the panel does not act behind the user's back", () => {
     }
   });
 
+  test("an allowlist that cannot be saved is reported and changes nothing", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { server, sidePanel, targetPage } = harness;
+      const banner = sidePanel.locator("#banner");
+      const input = sidePanel.locator("#allowlist-input");
+      const count = sidePanel.locator("#allowlist-count");
+      const wanted = [server.origin, "https://api.example.com"];
+      await targetPage.bringToFront();
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      // Fill the extension's storage, so Chrome itself refuses the save.
+      await sidePanel.evaluate(() => chrome.storage.local.set({ filler: "x".repeat(chrome.storage.local.QUOTA_BYTES - 50) }));
+
+      await saveAllowlist(sidePanel, wanted);
+      await expect(banner).toHaveText(/^Could not save the allowlist: .*quota.*\. The list has not changed\.$/);
+      await expect(input).toHaveValue(server.origin);
+      await expect(count).toHaveText("1 origin");
+      expect(await readSavedAllowlists(sidePanel)).toEqual({});
+
+      // The next session starts with the list on screen, not with the one that was not saved.
+      await sidePanel.locator("#detach-button").click();
+      await waitForStatus(sidePanel, "detached");
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      await expect(count).toHaveText("1 origin");
+
+      await sidePanel.evaluate(() => chrome.storage.local.remove("filler"));
+      await saveAllowlist(sidePanel, wanted);
+      await expect.poll(() => readSavedAllowlists(sidePanel)).toEqual({ [server.origin]: wanted });
+      await expect(count).toHaveText("2 origins");
+      await expect(input).toHaveValue(wanted.join("\n"));
+      await expect(banner).toBeHidden();
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("an error stays on screen until the user acts, whatever else updates", async ({}, testInfo) => {
     const harness = await launchStoplightHarness(testInfo);
     try {
