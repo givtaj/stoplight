@@ -2166,6 +2166,8 @@ describe("StoplightController", () => {
         ["a POST off the allowlist, its 307 onto it unheld", [announce(away), pause(away), leaves, announce(next, byServer), leaves, answered], [second]],
         ["a POST that an extension redirects", [announce(post), announce(next, byExtension), pause(next), leaves, answered], []],
         ["a POST that an extension redirects, held before its new address is announced", [announce(post), pause(next), announce(next, byExtension), leaves, answered], []],
+        ["a POST with keepalive that an extension redirects, held at its new address", [announce(post), pause(next), leaves, announce(next, byExtension), answered], []],
+        ["a POST with keepalive and its two 307s to one address, each held", [announce(post), pause(post), leaves, pause(next), leaves, pause(next), leaves, announce(next, byServer), announce(next, byServer), answered], []],
         ["a POST that an extension answers with its own file", [announce(post), announce(["POST", "data:,"], byExtension), answered], []],
         ["a POST that an extension redirects off the allowlist", [announce(post), announce(away, byExtension), leaves, answered], [first]],
         ["a POST that a service worker redirects", [announce(post), announce(next, byServiceWorker), pause(next), leaves, answered], [first], "serviceWorker"],

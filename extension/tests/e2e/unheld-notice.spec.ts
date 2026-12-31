@@ -8,32 +8,34 @@ import {
   playAllFromSidePanel,
   setTextAreaValue,
   startFixtureRequest,
-  waitForFixtureRequest,
   waitForText,
   type StoplightHarness,
 } from "./support";
 
 test.describe("the notice about requests sent without being held", () => {
-  test("a call that another extension redirects is held at its new address and not reported", async ({}, testInfo) => {
-    const harness = await launchStoplightHarness(testInfo, { installViaCdp: true });
-    try {
-      const { sidePanel, targetPage, server } = harness;
-      await addExtensionWithNetworkRules(harness, testInfo.outputPath("network-rules"));
-      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+  for (const keepalive of [false, true]) {
+    test(`a call ${keepalive ? "with keepalive " : ""}that another extension redirects is held at its new address and not reported`, async ({}, testInfo) => {
+      const harness = await launchStoplightHarness(testInfo, { installViaCdp: true });
+      try {
+        const { sidePanel, targetPage, server } = harness;
+        await addExtensionWithNetworkRules(harness, testInfo.outputPath("network-rules"));
+        await armCurrentTabFromSidePanel(sidePanel, server.origin);
 
-      const key = await startFixtureRequest(targetPage, { url: "/api/old", body: "x" });
-      await expect(sidePanel.locator(".queue-item strong")).toHaveText("/api/new");
-      await server.expectRequestCountToRemain(0);
-      await expect(sidePanel.locator("#interception-notice")).toBeHidden();
+        const status = targetPage.evaluate((keepalive) => fetch("/api/old", { method: "POST", body: "x", keepalive })
+          .then((response) => response.status), keepalive);
+        await expect(sidePanel.locator(".queue-item strong")).toHaveText("/api/new");
+        await server.expectRequestCountToRemain(0);
+        await expect(sidePanel.locator("#interception-notice")).toBeHidden();
 
-      await playAllFromSidePanel(sidePanel);
-      expect((await waitForFixtureRequest(targetPage, key)).status).toBe(200);
-      expect(server.requestsSnapshot.map((request) => request.path)).toEqual(["/api/new"]);
-      await expect(sidePanel.locator("#interception-notice")).toBeHidden();
-    } finally {
-      await harness.close();
-    }
-  });
+        await playAllFromSidePanel(sidePanel);
+        expect(await status).toBe(200);
+        expect(server.requestsSnapshot.map((request) => request.path)).toEqual(["/api/new"]);
+        await expect(sidePanel.locator("#interception-notice")).toBeHidden();
+      } finally {
+        await harness.close();
+      }
+    });
+  }
 
   test("a write that leaves without being held is reported although the page gets no answer", async ({}, testInfo) => {
     const harness = await launchStoplightHarness(testInfo);
@@ -84,7 +86,7 @@ test.describe("the notice about requests sent without being held", () => {
 
 /** Installs a second extension that redirects /api/old to /api/new and blocks /api/blocked. */
 async function addExtensionWithNetworkRules({ context, targetPage, server }: StoplightHarness, folder: string): Promise<void> {
-  const rule = (id: number, urlFilter: string, action: object) => ({ id, action, condition: { urlFilter, resourceTypes: ["xmlhttprequest"] } });
+  const rule = (id: number, urlFilter: string, action: object) => ({ id, action, condition: { urlFilter } });
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, "manifest.json"), JSON.stringify({
     manifest_version: 3, name: "Network rules", version: "1",

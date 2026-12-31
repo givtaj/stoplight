@@ -161,8 +161,9 @@ export class StoplightController {
   // The allowlisted Fetch/XHR request Chrome announced last for each debugger session
   // and network id, until it is counted or answered. A redirect keeps the network id.
   private readonly watchedRequests = new Map<string, { method: string; url: string; held: boolean }>();
-  // Requests Chrome paused before it announced them. The announcement uses the key up.
-  private readonly pausedNetworkKeys = new Set<string>();
+  // Under the same key, the calls Chrome paused before it announced them, as method and
+  // address. With `keepalive` it announces redirected calls only after the last answer.
+  private readonly pausedCalls = new Map<string, string[]>();
   // Debugger sessions ("" is the tab itself) where Fetch interception is on.
   // Traffic is only watched there, so the moment before Fetch.enable is not
   // reported as a request Chrome would not hold.
@@ -471,7 +472,7 @@ export class StoplightController {
     this.fetchCalls.clear();
     this.recheckHeldUntilMs = 0;
     this.watchedRequests.clear();
-    this.pausedNetworkKeys.clear();
+    this.pausedCalls.clear();
     this.holdingSessions.clear();
     this.endedSessions.clear();
     await this.transition({
@@ -515,8 +516,9 @@ export class StoplightController {
       const watched = this.watchedRequests.get(key);
       if (watched && !watched.held && watched.method === paused.request.method && watched.url === paused.request.url) {
         watched.held = true;
-      } else if (this.shouldPause(paused) && this.pausedNetworkKeys.size < MAX_TRACKED_REQUESTS) {
-        this.pausedNetworkKeys.add(key);
+      } else if (this.shouldPause(paused) && this.pausedCalls.size < MAX_TRACKED_REQUESTS) {
+        const call = `${paused.request.method} ${paused.request.url}`;
+        this.pausedCalls.set(key, [...this.pausedCalls.get(key) ?? [], call]);
       }
     }
 
@@ -1077,8 +1079,8 @@ export class StoplightController {
     for (const key of Array.from(this.watchedRequests.keys())) {
       if (key.startsWith(prefix)) this.watchedRequests.delete(key);
     }
-    for (const key of Array.from(this.pausedNetworkKeys)) {
-      if (key.startsWith(prefix)) this.pausedNetworkKeys.delete(key);
+    for (const key of Array.from(this.pausedCalls.keys())) {
+      if (key.startsWith(prefix)) this.pausedCalls.delete(key);
     }
     const orphaned = Array.from(this.pendingRequests)
       .filter(([requestId, pending]) => pending.session.tabId === source.tabId
@@ -1108,7 +1110,8 @@ export class StoplightController {
     if (method === "Network.requestWillBeSentExtraInfo") {
       // Chrome sends this when a request goes out (118 also when it switches one to
       // https itself), and a held one is paused before that. Only the id is read.
-      this.reportIfUnheld(key);
+      // While a paused call still waits for its announcement, it can be the one going out.
+      if (!this.pausedCalls.has(key)) this.reportIfUnheld(key);
       return;
     }
     if (method === "Network.requestWillBeSent") {
@@ -1122,7 +1125,7 @@ export class StoplightController {
         const redirectedUnsent = event.redirectHasExtraInfo === false && event.redirectResponse.fromServiceWorker !== true;
         if (!redirectedUnsent || (origin && !allowlisted)) this.reportIfUnheld(key, event.redirectResponse);
       }
-      const held = this.pausedNetworkKeys.delete(key);
+      const held = this.takePausedCall(key, `${requestMethod} ${url}`);
       // A read let through on purpose is not watched, whichever event Chrome sends first.
       if ((event.type === "Fetch" || event.type === "XHR") && allowlisted
         && this.holdsMethod(requestMethod) && this.holdsSession(session)
@@ -1136,13 +1139,23 @@ export class StoplightController {
     if (method === "Network.responseReceived") {
       this.reportIfUnheld(key, event.response);
       this.watchedRequests.delete(key);
-      this.pausedNetworkKeys.delete(key);
+      this.pausedCalls.delete(key);
       return;
     }
     if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
       this.watchedRequests.delete(key);
-      this.pausedNetworkKeys.delete(key);
+      this.pausedCalls.delete(key);
     }
+  }
+
+  /** Whether Chrome paused this call before it announced it. Each pause counts for one call. */
+  private takePausedCall(key: string, call: string): boolean {
+    const calls = this.pausedCalls.get(key) ?? [];
+    const index = calls.indexOf(call);
+    if (index < 0) return false;
+    calls.splice(index, 1);
+    if (!calls.length) this.pausedCalls.delete(key);
+    return true;
   }
 
   private reportIfUnheld(key: string, response?: { fromServiceWorker?: unknown }): void {
@@ -1190,7 +1203,7 @@ export class StoplightController {
 
   private resetInterceptionNotice(): void {
     this.watchedRequests.clear();
-    this.pausedNetworkKeys.clear();
+    this.pausedCalls.clear();
     this.holdingSessions.clear();
     this.endedSessions.clear();
     this.interceptionNotice = EMPTY_INTERCEPTION_NOTICE;
