@@ -7486,7 +7486,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-Vite 7.3.7
+Vite 7.3.8
 # Vite core license
 Vite is released under the MIT license:
 
