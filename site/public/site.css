@@ -80,7 +80,7 @@ nav a:hover { color: white; }
   line-height: 1.06;
   text-wrap: balance;
 }
-.section h3 { font-size: 1.32rem; line-height: 1.26; letter-spacing: -.03em; margin-bottom: .65rem; font-weight: 580; }
+.section h3, .closing h3 { font-size: 1.32rem; line-height: 1.26; letter-spacing: -.03em; margin-bottom: .65rem; font-weight: 580; }
 .section .kicker { font: .78rem/1.4 var(--mono); letter-spacing: .12em; color: var(--red); text-transform: uppercase; margin-bottom: 1.25rem; }
 em { font: italic 400 1.1em/.9 "Instrument Serif", Georgia, serif; letter-spacing: -.02em; }
 strong, .section code { color: #eeeef2; font-weight: 560; }
@@ -107,6 +107,8 @@ figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-conten
 .closing img { margin-bottom: 1.4rem; }
 .closing h2 + p { margin-block: 1rem 2rem; }
 .closing .store { font-size: 1.08rem; padding: .95em 1.65em; }
+.tried { width: min(100%, 42rem); margin: clamp(3rem, 6vw, 4.5rem) auto 0; padding: 1.6rem 1.4rem; border: 1px solid var(--rule); border-radius: 1rem; text-wrap: balance; }
+.tried p + p { margin-top: .6rem; }
 [data-copy-link] { display: block; margin: .7rem auto 0; min-height: 44px; font-size: .95rem; }
 [data-copy-status]:not(:empty) { margin-top: .7rem; }
 [data-copy-address] { margin-top: .75rem; width: min(100%, 22rem); padding: .6rem; border: 1px solid var(--rule); border-radius: .6rem; }
