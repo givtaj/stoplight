@@ -132,6 +132,30 @@ test.describe("requests the page cancelled do not stay in the queue", () => {
     }
   });
 
+  test("requests that the page sends and aborts at once leave the queue by themselves", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { server, sidePanel, targetPage } = harness;
+      await targetPage.bringToFront();
+      await armCurrentTabFromSidePanel(sidePanel, server.origin);
+      server.reset();
+
+      await targetPage.evaluate(() => {
+        const controller = new AbortController();
+        for (let count = 0; count < 10; count += 1) {
+          void fetch("/api/aborted-at-once", { method: "POST", body: "draft", signal: controller.signal }).catch(() => undefined);
+        }
+        controller.abort();
+      });
+      // The aborted requests reach the queue before this one, if they reach it at all.
+      await startFixtureRequest(targetPage, { url: "/api/kept", body: "keep me" });
+      await expect.poll(() => readQueueLabels(sidePanel)).toEqual(["/api/kept"]);
+      expect(apiPaths(harness)).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("held requests leave the queue when their page reloads or moves to another site", async ({}, testInfo) => {
     const harness = await launchStoplightHarness(testInfo);
     try {
