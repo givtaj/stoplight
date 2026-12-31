@@ -32,6 +32,7 @@ const CDP_PROTOCOL_VERSION = "1.3";
 const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
 // After a page load, an old page with a slow unload handler can let go of its
 // requests a little later. Held requests are re-checked for this long.
+// A request that Chrome reports as cancelled is checked again after the same time.
 const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 const MAX_TRACKED_FETCH_CALLS = 500;
 
@@ -948,10 +949,22 @@ export class StoplightController {
     if (!finished) {
       return;
     }
-    const failedWhileHeld = method === "Network.loadingFailed"
-      && Array.from(this.pendingRequests.values()).some(({ request }) => request.networkId === networkId);
-    if (failedWhileHeld || (this.pendingRequests.size && this.now() <= this.recheckHeldUntilMs)) {
+    const isHeld = () => Array.from(this.pendingRequests.values()).some(({ request }) => request.networkId === networkId);
+    const failed = method === "Network.loadingFailed";
+    if (failed) {
+      // The page may have cancelled a request that is still on its way into the queue.
+      await this.pauseQueue;
+    }
+    if ((failed && isHeld()) || (this.pendingRequests.size && this.now() <= this.recheckHeldUntilMs)) {
       await this.discardCancelledRequests();
+    }
+    if (failed) {
+      // Chrome can report a cancelled request before it lets it go, and even before it reports it as held.
+      setTimeout(() => {
+        if (isHeld()) {
+          void this.discardCancelledRequests();
+        }
+      }, CANCELLED_REQUEST_RECHECK_MS);
     }
   }
 
