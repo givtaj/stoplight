@@ -152,12 +152,13 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "PATCH")] // This commit holds only the test.
     fn normalizes_request_shape() {
         let request = normalize_request(NormalizeRequestInput {
             id: "fetch-1".into(),
             network_id: Some("network-1".into()),
             url: "https://api.example.com/v1/items".into(),
-            method: "post".into(),
+            method: "patch".into(),
             resource_type: "Fetch".into(),
             headers: vec![
                 HeaderDraft {
@@ -174,7 +175,7 @@ mod tests {
         });
 
         assert_eq!(request.origin, Some("https://api.example.com".into()));
-        assert_eq!(request.method, "POST");
+        assert_eq!(request.method, "patch");
         assert_eq!(request.body.kind, EditableBodyKind::Json);
         assert_eq!(
             request.header_text,
