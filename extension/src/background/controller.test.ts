@@ -2195,6 +2195,62 @@ describe("StoplightController", () => {
       expect(notices.length).toBe(before);
     });
 
+    describe("counts each call that Chrome announces under one network id on its own", () => {
+      type Call = [method: string, url: string];
+      const first = "https://example.com/api/first";
+      const second = "https://example.com/api/second";
+      const announce = ([method, url]: Call, redirect: object = {}) =>
+        ["Network.requestWillBeSent", { requestId: "n1", type: "Fetch", request: { method, url }, ...redirect }] as const;
+      const pause = ([method, url]: Call) =>
+        ["Fetch.requestPaused", { requestId: `${method} ${url}`, networkId: "n1", resourceType: "XHR", request: { method, url, headers: {} } }] as const;
+      // Chrome sends this when a call goes out.
+      const leaves = ["Network.requestWillBeSentExtraInfo", { requestId: "n1", headers: { cookie: "a=b" } }] as const;
+      const answered = ["Network.responseReceived", { requestId: "n1", type: "Fetch", response: {} }] as const;
+      const failed = ["Network.loadingFailed", { requestId: "n1", type: "Fetch", errorText: "net::ERR_FAILED" }] as const;
+      const byServer = { redirectHasExtraInfo: true, redirectResponse: { fromServiceWorker: false } };
+      const byExtension = { redirectHasExtraInfo: false, redirectResponse: { fromServiceWorker: false } };
+      const byServiceWorker = { redirectHasExtraInfo: false, redirectResponse: { fromServiceWorker: true } };
+      const post: Call = ["POST", first];
+      const next: Call = ["POST", second];
+      const read: Call = ["GET", second];
+      const away: Call = ["POST", "https://elsewhere.example.org/api"];
+
+      it.each<[string, ReadonlyArray<readonly [string, unknown]>, string[], "serviceWorker"?]>([
+        ["an unheld POST, its 307 held", [announce(post), leaves, announce(next, byServer), pause(next), leaves, answered], [first]],
+        ["an unheld POST, its 307 held before it is announced", [announce(post), leaves, pause(next), announce(next, byServer), leaves, answered], [first]],
+        ["an unheld POST, its 303 to a read held", [announce(post), leaves, announce(read, byServer), pause(read), leaves, answered], [first]],
+        ["an unheld POST, its 303 to a read held before it is announced", [announce(post), leaves, pause(read), announce(read, byServer), leaves, answered], [first]],
+        ["a held POST, its 307 unheld", [announce(post), pause(post), leaves, announce(next, byServer), leaves, answered], [second]],
+        ["a POST held before it is announced, its 307 unheld", [pause(post), announce(post), leaves, announce(next, byServer), leaves, answered], [second]],
+        ["a held POST, its 307 to the same address held", [announce(post), pause(post), leaves, announce(post, byServer), pause(post), leaves, answered], []],
+        ["a POST and its 307 to the same address, each held before it is announced", [pause(post), announce(post), leaves, pause(post), announce(post, byServer), leaves, answered], []],
+        ["a POST held before it is announced, its 307 to the same address unheld", [pause(post), announce(post), leaves, announce(post, byServer), leaves, answered], [first]],
+        ["a POST off the allowlist, its 307 onto it unheld", [announce(away), pause(away), leaves, announce(next, byServer), leaves, answered], [second]],
+        ["a POST that an extension redirects", [announce(post), announce(next, byExtension), pause(next), leaves, answered], []],
+        ["a POST that an extension redirects, held before its new address is announced", [announce(post), pause(next), announce(next, byExtension), leaves, answered], []],
+        ["a POST with keepalive that an extension redirects, held at its new address", [announce(post), pause(next), leaves, announce(next, byExtension), answered], []],
+        ["a POST with keepalive and its two 307s to one address, each held", [announce(post), pause(post), leaves, pause(next), leaves, pause(next), leaves, announce(next, byServer), announce(next, byServer), answered], []],
+        ["a POST that an extension answers with its own file", [announce(post), announce(["POST", "data:,"], byExtension), answered], []],
+        ["a POST that an extension redirects off the allowlist", [announce(post), announce(away, byExtension), leaves, answered], [first]],
+        ["a POST that a service worker redirects", [announce(post), announce(next, byServiceWorker), pause(next), leaves, answered], [first], "serviceWorker"],
+        ["a POST that a service worker redirects to a read of its address", [announce(post), pause(["GET", first]), announce(["GET", first], byServiceWorker), leaves, answered], [first], "serviceWorker"],
+        ["an unheld POST that fails after it left", [announce(post), leaves, failed], [first]],
+        ["an unheld POST that gets no answer", [announce(post), leaves], [first]],
+        ["a POST that fails before it leaves", [announce(post), failed], []],
+        ["a held POST that fails", [announce(post), pause(post), leaves, failed], []],
+      ])("%s", async (_name, events, unheld, reason) => {
+        const { controller, notices, latest } = await armedWithNotices();
+        await controller.handleCommand({ type: "setHoldReads", holdReads: true });
+        const before = notices.length;
+        for (const [method, params] of events) await controller.handleDebuggerEvent(page, method, params);
+
+        expect(notices.slice(before).map((notice) => notice.lastUnheld)).toEqual(
+          unheld.map((url) => ({ method: "POST", url, reason: reason ?? "notIntercepted" })),
+        );
+        expect(latest().unheldCount).toBe(unheld.length);
+      });
+    });
+
     it("does not count requests that were held, or that the allowlist leaves alone", async () => {
       const { controller, notices } = await armedWithNotices();
       const before = notices.length;
