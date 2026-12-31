@@ -14,6 +14,7 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 - The option **Show the saved title from TestYard’s POST reply** is gone. The practice page shows the title its server received, so the side panel no longer reads that reply.
 - A request with a control character in a header value can be compared and edited. Until now Stoplight could not compare such a request and refused every edit, also one to the body alone.
 - When Stoplight cannot save the origin allowlist, the side panel says why and the list stays as it was. Until now a failed save showed nothing, and the list that was not saved could still be used the next time you armed that site.
+- The side panel shows a request’s method as the page sent it. Until now it showed `PATCH` for a page’s `patch`, which hid why many servers refuse that request.
 
 ## [0.1.0-alpha.7] - 2026-12-12
 

@@ -225,7 +225,7 @@ summary:hover { color: var(--mint); }
 #detail-title { font: 600 15px/1.35 var(--mono); overflow-wrap: anywhere; margin-bottom: 5px; max-height: 5.4em; overflow-y: auto; }
 .detail-meta { flex-wrap: wrap; gap: 4px 7px; }
 .meta-pill { font-size: 11px; text-transform: uppercase; color: var(--muted); }
-.meta-pill:first-child { color: var(--amber); }
+.meta-pill:first-child { color: var(--amber); text-transform: none; }
 .detail-origin { font-size: 11px; }
 .editors { padding: 5px var(--pad) 10px; }
 .editor-bar { gap: 10px; min-height: 34px; margin-bottom: 3px; }

@@ -103,7 +103,6 @@ test.describe("requests reach the server as the user left them", () => {
   }
 
   test("a method in small letters is shown and sent as the page wrote it", async ({}, testInfo) => {
-    test.fail(true, "This commit holds only the test. The panel still shows PATCH.");
     // HTTP/2, because Node's HTTP/1.1 server refuses `patch`, as many servers do.
     const harness = await launchStoplightHarness(testInfo, { http2: true });
     try {
@@ -113,7 +112,6 @@ test.describe("requests reach the server as the user left them", () => {
       const key = await startFixtureRequest(targetPage, { url: "/api/small-letters", method: "patch", body: "x" });
       await expectHeld(sidePanel, "/api/small-letters");
       const shown = sidePanel.locator(".method-pill, .meta-pill:first-child");
-      console.log("The queue and the request's own view show:", await shown.allInnerTexts());
       // The text a person sees, because a style can turn it into capitals, too.
       await expect(shown).toHaveText(["patch", "patch"], { useInnerText: true });
       await continueUnchangedFromSidePanel(sidePanel);

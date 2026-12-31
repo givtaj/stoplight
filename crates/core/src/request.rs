@@ -36,7 +36,7 @@ pub fn normalize_request(input: NormalizeRequestInput) -> RequestRecord {
         network_id: input.network_id,
         origin: derive_origin(&input.url),
         url: input.url,
-        method: input.method.to_ascii_uppercase(),
+        method: input.method,
         resource_type: input.resource_type,
         headers,
         header_text,
@@ -152,7 +152,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "PATCH")] // This commit holds only the test.
     fn normalizes_request_shape() {
         let request = normalize_request(NormalizeRequestInput {
             id: "fetch-1".into(),
