@@ -205,7 +205,6 @@ export type PanelCommand =
       requestId: string;
       headerText: string;
       bodyText: string;
-      confirmExample?: boolean;
     }
   | { type: "continueAll" }
   | { type: "updateAllowlist"; origins: string[]; siteOrigin?: string | null }
@@ -238,7 +237,6 @@ export type WorkerEvent =
   | { type: "state"; state: SessionState }
   | { type: "interception"; notice: InterceptionNotice }
   | { type: "holdReads"; holdReads: boolean }
-  | { type: "exampleReceipt"; requestId: string; tabId: number; title: string | null }
   | { type: "error"; message: string };
 
 export const PORT_NAME = "stoplight-panel";

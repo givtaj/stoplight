@@ -18,7 +18,8 @@ export function parseHeaderText(raw: string): HeaderDraft[] {
       if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(name)) {
         throw new Error("Header name contains invalid characters.");
       }
-      if (/[\u0000-\u0008\u000a-\u001f\u007f]/u.test(value)) {
+      // Fetch and Chrome refuse only NUL, CR and LF in a value. The last two cannot get this far.
+      if (value.includes("\0")) {
         throw new Error("Header value contains invalid control characters.");
       }
       return { name, value };
@@ -127,6 +128,16 @@ export function formatJsonBody({ kind, text }: Pick<EditableBody, "kind" | "text
   } catch {
     return text;
   }
+}
+
+/**
+ * The body editor reports every line break as LF and shows one-line JSON spread
+ * over several lines. A draft that differs from the original only in those ways
+ * has not been edited.
+ */
+export function isBodyEdited(draft: string, body: Pick<EditableBody, "kind" | "text">): boolean {
+  const text = normalizeNewlines(draft);
+  return text !== normalizeNewlines(body.text) && text !== formatJsonBody(body);
 }
 
 /** Gives an edited draft back the CRLF line breaks of an original that used only CRLF. */

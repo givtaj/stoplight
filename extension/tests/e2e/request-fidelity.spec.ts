@@ -27,7 +27,7 @@ async function expectHeld(sidePanel: Page, pathname: string): Promise<void> {
 
 async function replaceInHeaders(sidePanel: Page, from: string, to: string): Promise<void> {
   const editor = sidePanel.locator("#headers-editor");
-  await expect(editor).toBeEnabled();
+  await expect(editor).toBeEditable();
   const original = await editor.inputValue();
   expect(original).toContain(from);
   await setTextAreaValue(sidePanel, "#headers-editor", original.replace(from, to));
@@ -77,7 +77,7 @@ test.describe("requests reach the server as the user left them", () => {
         const key = await startFixtureRequest(targetPage, request);
         await expectHeld(sidePanel, request.url);
         await expect(sidePanel.locator(".queue-item .kind")).toHaveText("empty");
-        await expect(sidePanel.locator("#body-editor")).toBeEnabled();
+        await expect(sidePanel.locator("#body-editor")).toBeEditable();
         // Nothing has changed yet, so this must behave like Continue Unchanged.
         await expect(sidePanel.locator("#diff-summary")).not.toHaveClass(/changed/);
         await replaceInHeaders(sidePanel, "x-token: original", "x-token: edited");
@@ -120,7 +120,7 @@ test.describe("requests reach the server as the user left them", () => {
       const key = await startFixtureRequest(targetPage, request);
       await expectHeld(sidePanel, request.url);
       const body = sidePanel.locator("#body-editor");
-      await expect(body).toBeEnabled();
+      await expect(body).toBeEditable();
       // A text area reports every line break as LF. Typing and undoing a
       // character leaves a draft that differs from the original only in that.
       const shown = await body.inputValue();
@@ -202,7 +202,7 @@ test.describe("requests reach the server as the user left them", () => {
       const key = await startFixtureRequest(targetPage, request);
       await expectHeld(sidePanel, request.url);
       await expect(sidePanel.locator(".queue-item .kind")).toHaveText("binary");
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       await expect(sidePanel.locator("#body-hint")).toContainText("not valid UTF-8");
       await expect(sidePanel.locator("#body-hint")).toContainText("Headers can still be edited.");
       await expect(sidePanel.locator("#continue-edited-button")).toBeDisabled();
@@ -237,7 +237,7 @@ test.describe("requests reach the server as the user left them", () => {
         body: binary,
       });
       await expectHeld(sidePanel, "/api/binary-header-edit");
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       await expect(sidePanel.locator("#body-hint")).toContainText("Binary payloads are inspect-only in v1.");
       await replaceInHeaders(sidePanel, "x-token: original", "x-token: edited");
       await dispatchClick(sidePanel, "#continue-edited-button");
@@ -272,7 +272,7 @@ test.describe("requests reach the server as the user left them", () => {
         }).then((response) => response.status);
       });
       await expectHeld(sidePanel, "/api/upload-header-edit");
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       await expect(sidePanel.locator("#body-hint")).toContainText("Multipart payloads are inspect-only in v1.");
       await replaceInHeaders(sidePanel, "x-token: original", "x-token: edited");
       await dispatchClick(sidePanel, "#continue-edited-button");
@@ -299,7 +299,7 @@ test.describe("requests reach the server as the user left them", () => {
         body: large,
       });
       await expectHeld(sidePanel, "/api/oversized-header-edit");
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       await expect(sidePanel.locator("#body-hint")).toContainText("truncated");
       await replaceInHeaders(sidePanel, "x-token: original", "x-token: edited");
       await dispatchClick(sidePanel, "#continue-edited-button");
@@ -346,7 +346,7 @@ test.describe("requests reach the server as the user left them", () => {
 
       await expectHeld(sidePanel, "/api/stream-header-edit");
       await expect(sidePanel.locator("#body-hint")).toContainText(/unavailable/i);
-      await expect(sidePanel.locator("#body-editor")).toBeDisabled();
+      await expect(sidePanel.locator("#body-editor")).not.toBeEditable();
       await replaceInHeaders(sidePanel, "x-token: original", "x-token: edited");
       await dispatchClick(sidePanel, "#continue-edited-button");
       expect(await targetPage.evaluate(() => (window as Window & { __stoplightStream?: Promise<number> }).__stoplightStream)).toBe(200);
@@ -385,7 +385,7 @@ test.describe("requests reach the server as the user left them", () => {
         await expectHeld(sidePanel, url);
         await expect(sidePanel.locator(".queue-item .kind")).toHaveText(entry.kind);
         const editor = sidePanel.locator("#body-editor");
-        await expect(editor).toBeEnabled();
+        await expect(editor).toBeEditable();
         await expect(editor).toHaveValue(entry.kind === "json" ? spreadJson(entry.body) : entry.body);
         const edited = entry.body.replace(entry.from, entry.to);
         expect(edited).not.toBe(entry.body);

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   armCurrentTabFromSidePanel,
+  dispatchClick,
   launchStoplightHarness,
   setTextAreaValue,
   spreadJson,
@@ -76,6 +77,158 @@ test("comparing and restoring a body keeps the header edit and other requests se
       { path: "/api/second", body: "second" },
     ]);
     expect(server.requestsSnapshot[1].headers).not.toHaveProperty("x-note");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("the queue marks every request with an edited draft until the edit is undone", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const queue = sidePanel.locator(".queue-item");
+    const kinds = queue.locator(".kind");
+    const body = sidePanel.locator("#body-editor");
+    const headers = sidePanel.locator("#headers-editor");
+    for (const [index, name] of ["first", "second", "third"].entries()) {
+      await startFixtureRequest(targetPage, { url: `/api/${name}`, headers: { "content-type": "text/plain" }, body: name });
+      await expect(queue).toHaveCount(index + 1);
+    }
+
+    // Selecting a request makes a draft of it. That alone is no edit.
+    await queue.nth(1).click();
+    await expect(body).toHaveValue("second");
+    await expect(kinds).toHaveText(["text", "text", "text"]);
+    await body.fill("second draft");
+    await expect(kinds).toHaveText(["text", "Edited", "text"]);
+
+    await queue.nth(2).click();
+    const original = await headers.inputValue();
+    await setTextAreaValue(sidePanel, "#headers-editor", `${original}\nmissing-colon`);
+    await queue.first().click();
+    await expect(kinds).toHaveText(["text", "Edited", "Edited"]);
+    await expect(queue.nth(1)).toHaveAccessibleName(/\/api\/second .*Edited/);
+
+    await queue.nth(1).click();
+    await sidePanel.locator("#restore-body-button").click();
+    await expect(kinds).toHaveText(["text", "text", "Edited"]);
+    await queue.nth(2).click();
+    await headers.fill(original);
+    await expect(kinds).toHaveText(["text", "text", "text"]);
+    await server.expectRequestCountToRemain(0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a control character in a header value blocks neither the comparison nor an edit", async ({}, testInfo) => {
+  // Node's strict parser would refuse this page's requests.
+  const harness = await launchStoplightHarness(testInfo, { insecureHTTPParser: true });
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const kind = sidePanel.locator(".queue-item .kind");
+    const body = sidePanel.locator("#body-editor");
+    const headers = sidePanel.locator("#headers-editor");
+    const summary = sidePanel.locator("#diff-summary");
+    const control = "a\u0001\u007fb";
+    const hold = async (url: string) => {
+      const key = await startFixtureRequest(targetPage, {
+        url,
+        headers: { "content-type": "text/plain", "x-control": control, "x-note": "original" },
+        body: "original",
+      });
+      await expect(body).toHaveValue("original");
+      await expect(summary).toHaveText("No changes");
+      await expect(kind).toHaveText("text");
+      return key;
+    };
+    const continueEdited = async (key: string) => {
+      await expect(kind).toHaveText("Edited");
+      // Two real clicks this close together would count as one double click.
+      await dispatchClick(sidePanel, "#continue-edited-button");
+      expect(await waitForFixtureRequest(targetPage, key)).toMatchObject({ ok: true, status: 200 });
+      await expect(kind).toHaveCount(0);
+    };
+
+    const bodyEdit = await hold("/api/body");
+    await body.fill("draft");
+    await expect(summary).toHaveText("Body edited (-3 characters)");
+    await continueEdited(bodyEdit);
+
+    const headerEdit = await hold("/api/header");
+    await setTextAreaValue(sidePanel, "#headers-editor", (await headers.inputValue()).replace("x-note: original", "x-note: edited"));
+    await expect(summary).toHaveText("1 header changed");
+    await continueEdited(headerEdit);
+
+    expect(server.requestsSnapshot).toMatchObject([
+      { path: "/api/body", body: "draft", headers: { "x-control": control, "x-note": "original" } },
+      { path: "/api/header", body: "original", headers: { "x-control": control, "x-note": "edited" } },
+    ]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a JSON body typed back to its original line counts as unedited", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    const kind = sidePanel.locator(".queue-item .kind");
+    const body = sidePanel.locator("#body-editor");
+    const summary = sidePanel.locator("#diff-summary");
+    const original = '{"title":"Red light","tags":[1,2]}';
+    const note = await startFixtureRequest(targetPage, {
+      url: "/api/notes",
+      headers: { "content-type": "application/json" },
+      body: original,
+    });
+    await expect(body).toHaveValue(spreadJson(original));
+    await body.fill(original.replace("Red", "Read"));
+    await expect(kind).toHaveText("Edited");
+    await expect(summary).toHaveText("Body edited (+1 character)");
+    await body.fill(original);
+    await expect(kind).toHaveText("json");
+    await expect(summary).toHaveText("No changes");
+    await expect(sidePanel.locator("#continue-unchanged-button")).toHaveClass(/primary/);
+
+    await sidePanel.locator("#continue-edited-button").click();
+    expect(await waitForFixtureRequest(targetPage, note)).toMatchObject({ ok: true, status: 200 });
+    expect(server.requestsSnapshot).toMatchObject([{ path: "/api/notes", body: original }]);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("the keyboard reaches and selects a body that cannot be edited, and typing leaves it alone", async ({}, testInfo) => {
+  const harness = await launchStoplightHarness(testInfo);
+  try {
+    const { server, sidePanel, targetPage } = harness;
+    await armCurrentTabFromSidePanel(sidePanel, server.origin);
+    // 0xFF is not valid UTF-8, so the body is shown but only its original bytes can be sent.
+    const bytes = [...Buffer.from("name=Ada"), 0xff];
+    const held = await startFixtureRequest(targetPage, {
+      url: "/api/latin1",
+      headers: { "content-type": "text/plain" },
+      body: bytes,
+    });
+    const body = sidePanel.locator("#body-editor");
+    await expect(body).toHaveValue(/name=Ada/);
+    await expect(body).not.toBeEditable();
+    const shown = await body.inputValue();
+
+    await sidePanel.locator(".queue-item").press("Tab");
+    await expect(body).toBeFocused();
+    await sidePanel.keyboard.press("ControlOrMeta+a");
+    expect(await sidePanel.evaluate(() => getSelection()?.toString())).toBe(shown);
+    await sidePanel.keyboard.type("x");
+    await expect(body).toHaveValue(shown);
+
+    await sidePanel.locator("#continue-unchanged-button").press("Enter");
+    expect(await waitForFixtureRequest(targetPage, held)).toMatchObject({ ok: true, status: 200 });
+    expect(server.requestsSnapshot).toMatchObject([{ path: "/api/latin1", bodyBytes: bytes }]);
   } finally {
     await harness.close();
   }
