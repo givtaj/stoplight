@@ -16,6 +16,7 @@ The format is based on Keep a Changelog, adapted for the current pre-release pha
 - When Stoplight cannot save the origin allowlist, the side panel says why and the list stays as it was. Until now a failed save showed nothing, and the list that was not saved could still be used the next time you armed that site.
 - The notice about requests sent without being held now counts each call on its own. It now reports most of the calls that it missed until now: those in a redirect chain and those that get no answer.
 - When a page cancelled several requests right after it sent them, some stayed in the queue until you chose a Continue button, and now and then a single cancelled request stayed too. Nothing was sent. Now they leave the queue by themselves. Two kinds still stay: a request that one of the page's workers cancels, and a `keepalive` request, which Chrome keeps and can still send.
+- A page that uses Mock Service Worker no longer reloads itself without end when you reload it in an armed tab. That library reloads a page until its service worker is in charge, and Stoplight skips service workers while a tab is armed. After five such reloads in quick succession, Stoplight now lets the page's service worker back in, and the side panel says so. Requests the worker answers are then not held until you detach and arm the tab again. [Why is my request missing?](docs/request-support.md#why-is-my-request-missing)
 
 ## [0.1.0-alpha.7] - 2026-12-12
 

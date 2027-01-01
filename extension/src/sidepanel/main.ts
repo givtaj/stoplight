@@ -930,6 +930,9 @@ function renderInterceptionNotice(): void {
   if (armed && unavailable.includes("serviceWorkerBypass")) {
     lines.push("Chrome would not let Stoplight bypass this page’s service worker, so requests it answers are not held.");
   }
+  if (armed && unavailable.includes("reloadLoop")) {
+    lines.push("This page kept reloading itself, so its service worker is no longer skipped. Requests the worker answers are not held.");
+  }
   if (armed && unavailable.includes("childFrames")) {
     lines.push("Requests from cross-site frames on this page are not held.");
   }

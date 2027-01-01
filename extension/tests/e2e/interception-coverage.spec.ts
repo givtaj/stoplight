@@ -81,6 +81,49 @@ test.describe("requests outside the top frame's own network path", () => {
       await harness.close();
     }
   });
+
+  test("a page that reloads itself until its service worker controls it gets the worker back, until the next Arm", async ({}, testInfo) => {
+    const harness = await launchStoplightHarness(testInfo);
+    try {
+      const { targetPage, sidePanel, server } = harness;
+      await targetPage.goto(server.url("/service-worker-page.html"));
+      await targetPage.evaluate(() => (window as Window & { serviceWorkerReady?: Promise<boolean> }).serviceWorkerReady);
+      // From its next load on, the page follows the rule of Mock Service Worker: reload when
+      // the worker is registered but does not control the page.
+      await targetPage.addInitScript(() => addEventListener("DOMContentLoaded", async () => {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        if (registrations.length && !navigator.serviceWorker.controller) location.reload();
+      }));
+      await arm(targetPage, sidePanel);
+
+      server.reset();
+      await targetPage.reload({ waitUntil: "commit" });
+      await expect(sidePanel.locator("#interception-notice")).toContainText("This page kept reloading itself", { timeout: 15_000 });
+      await expect(sidePanel.locator("#service-worker-hint")).toBeHidden();
+
+      // The worker controls the page again, and the page stands still while the tab stays armed.
+      await expect.poll(() => targetPage.evaluate(() => navigator.serviceWorker.controller !== null).catch(() => false)).toBe(true);
+      const countLoads = () => server.requestsSnapshot.filter((request) => request.path === "/service-worker-page.html").length;
+      const loads = countLoads();
+      expect(loads).toBeGreaterThan(5);
+      await sidePanel.waitForTimeout(1_000);
+      expect(countLoads()).toBe(loads);
+      await waitForStatus(sidePanel, "attached");
+
+      // Armed again and not reloaded, the page's requests go past the worker and are held.
+      await dispatchClick(sidePanel, "#detach-button");
+      await waitForStatus(sidePanel, "detached");
+      await arm(targetPage, sidePanel);
+      await expect(sidePanel.locator("#service-worker-hint")).toBeVisible();
+      await expect(sidePanel.locator("#interception-notice")).toBeHidden();
+      const status = targetPage.evaluate(() => fetch("/api/armed-again", { method: "POST", body: "x" }).then((response) => response.status));
+      await expect(sidePanel.locator(".queue-item strong")).toHaveText("/api/armed-again");
+      await playAllFromSidePanel(sidePanel);
+      expect(await status).toBe(200);
+    } finally {
+      await harness.close();
+    }
+  });
 });
 
 async function arm(targetPage: import("@playwright/test").Page, sidePanel: import("@playwright/test").Page): Promise<void> {
