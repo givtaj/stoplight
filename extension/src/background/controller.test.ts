@@ -2169,7 +2169,7 @@ describe("StoplightController", () => {
         ["another address, as in a sign-in", ownLoad({ request: { url: "https://example.com/signed-in" } })],
       ])("is counted from the start again after %s", async (_case, other) => {
         const { load } = await armedForLoads();
-        await load([...own(4), other, ...own(4)]);
+        await load([...own(4), other, ...own(4)], page, 1_000);
         expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
       });
 
