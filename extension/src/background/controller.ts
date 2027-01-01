@@ -37,7 +37,8 @@ const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 const MAX_TRACKED_FETCH_CALLS = 500;
 // A page that reloads by itself this often in a row, each time this soon after the last, is
 // stuck. See endReloadLoop.
-const RELOAD_LOOP_LENGTH = 5;
+// For one run only: no page reloads this often, so the repair is off.
+const RELOAD_LOOP_LENGTH = Infinity;
 const RELOAD_LOOP_GAP_MS = 10_000;
 
 type DebuggerTarget = { tabId: number; sessionId?: string };

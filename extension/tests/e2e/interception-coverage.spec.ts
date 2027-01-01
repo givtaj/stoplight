@@ -83,6 +83,7 @@ test.describe("requests outside the top frame's own network path", () => {
   });
 
   test("a page that reloads itself until its service worker controls it gets the worker back, until the next Arm", async ({}, testInfo) => {
+    test.fail(true, "The repair is off in this commit, so the page reloads itself without end.");
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { targetPage, sidePanel, server } = harness;
@@ -98,7 +99,15 @@ test.describe("requests outside the top frame's own network path", () => {
 
       server.reset();
       await targetPage.reload({ waitUntil: "commit" });
-      await expect(sidePanel.locator("#interception-notice")).toContainText("kept reloading", { timeout: 15_000 });
+      await expect(sidePanel.locator("#interception-notice")).toContainText("kept reloading", { timeout: 15_000 }).catch(async (error: Error) => {
+        const pageLoads = () => server.requestsSnapshot.filter((request) => request.path === "/service-worker-page.html").length;
+        const before = pageLoads();
+        await sidePanel.waitForTimeout(1_000);
+        console.log(`Without the repair: ${before} page loads in 15 seconds, ${pageLoads() - before} more in the next one. ${error.message}`);
+        await dispatchClick(sidePanel, "#detach-button");
+        await waitForStatus(sidePanel, "detached");
+        throw error;
+      });
       await expect(sidePanel.locator("#service-worker-hint")).toBeHidden();
 
       // The worker controls the page again, and the page stands still while the tab stays armed.
