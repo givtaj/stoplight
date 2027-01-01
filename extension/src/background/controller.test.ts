@@ -2035,8 +2035,8 @@ describe("StoplightController", () => {
     const page = { tabId: 12 };
     const frame = { tabId: 12, sessionId: "frame-session" };
 
-    async function armedWithNotices() {
-      const controller = makeController();
+    async function armedWithNotices(overrides: Partial<ControllerDependencies> = {}) {
+      const controller = makeController(overrides);
       const notices: InterceptionNotice[] = [];
       controller.subscribe((event) => {
         if (event.type === "interception") notices.push(event.notice);
@@ -2119,6 +2119,88 @@ describe("StoplightController", () => {
       expect(controller.getState().debuggerStatus).toBe("attached");
       expect(latest().unavailable).toEqual(["serviceWorkerBypass", "childFrames"]);
       expect(latest().serviceWorkerBypassed).toBe(false);
+    });
+
+    describe("a page that keeps reloading while its service worker is skipped", () => {
+      // What Chrome reports when a page reloads itself, as Mock Service Worker makes it do.
+      const ownLoad = (event: object = {}) => ({
+        requestId: "load", type: "Document", frameId: "top", request: { url: "https://example.com/dashboard", method: "GET" },
+        initiator: { type: "script" }, hasUserGesture: false, ...event,
+      });
+      const own = (count: number) => Array.from({ length: count }, () => ownLoad());
+
+      async function armedForLoads() {
+        let now = 0;
+        const armed = await armedWithNotices({ clock: () => now });
+        debuggerApi.sendCommand.mockClear();
+        const load = async (events: object[], source: chrome.debugger.Debuggee = page, gapMs = 10_000) => {
+          for (const event of events) {
+            now += gapMs;
+            await armed.controller.handleDebuggerEvent(source, "Network.requestWillBeSent", event);
+          }
+        };
+        return { ...armed, load };
+      }
+
+      it("gets its worker back at the fifth load, until the next Arm", async () => {
+        const { controller, latest, load } = await armedForLoads();
+        // Loads before this Arm do not count.
+        await load(own(4));
+        await controller.detach("detached_from_panel");
+        await controller.armActiveTab();
+        debuggerApi.sendCommand.mockClear();
+        await load(own(4));
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+        await load(own(1));
+        expect(debuggerApi.sendCommand).toHaveBeenCalledExactlyOnceWith(page, "Network.setBypassServiceWorker", { bypass: false });
+        expect(latest()).toEqual({ unheldCount: 0, serviceWorkerBypassed: false, lastUnheld: null, unavailable: ["reloadLoop"] });
+        await load(own(2));
+        expect(debuggerApi.sendCommand).toHaveBeenCalledTimes(1);
+
+        await controller.detach("detached_from_panel");
+        await controller.armActiveTab();
+        expect(debuggerApi.sendCommand).toHaveBeenCalledWith(page, "Network.setBypassServiceWorker", { bypass: true });
+        expect(latest()).toEqual({ unheldCount: 0, serviceWorkerBypassed: true, lastUnheld: null, unavailable: [] });
+      });
+
+      it.each([
+        ["a reload by hand", ownLoad({ initiator: { type: "other" } })],
+        ["a load after a click", ownLoad({ hasUserGesture: true })],
+        ["another address, as in a sign-in", ownLoad({ request: { url: "https://example.com/signed-in" } })],
+      ])("is counted from the start again after %s", async (_case, other) => {
+        const { load } = await armedForLoads();
+        await load([...own(4), other, ...own(4)], page, 1_000);
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+      });
+
+      it.each<[string, (index: number) => object, chrome.debugger.Debuggee, number]>([
+        ["loads in many frames", (index) => ownLoad({ frameId: `frame-${index}` }), page, 0],
+        ["the redirects of one load", () => ownLoad({ redirectResponse: { status: 302 } }), page, 0],
+        ["a page or a frame from another origin", () => ownLoad({ request: { url: "https://login.example.net/" } }), page, 0],
+        ["a frame with a session of its own", () => ownLoad(), frame, 0],
+        ["loads more than ten seconds apart", () => ownLoad(), page, 10_001],
+      ])("is not seen in %s", async (_case, event, source, gapMs) => {
+        const { load } = await armedForLoads();
+        await load(Array.from({ length: 12 }, (_, index) => event(index)), source, gapMs);
+        expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
+      });
+
+      it("changes nothing in the panel when Chrome refuses, or when a Detach comes first", async () => {
+        const { controller, latest, load } = await armedForLoads();
+        debuggerApi.sendCommand.mockRejectedValueOnce(new Error("Not allowed"));
+        await load(own(5));
+        expect(latest()).toMatchObject({ serviceWorkerBypassed: true, unavailable: [] });
+
+        await load([ownLoad({ hasUserGesture: true }), ...own(4)]);
+        const answer = deferred<undefined>();
+        debuggerApi.sendCommand.mockReturnValueOnce(answer.promise);
+        const fifth = load(own(1));
+        expect(debuggerApi.sendCommand).toHaveBeenCalledTimes(2);
+        await controller.detach("detached_from_panel");
+        answer.resolve(undefined);
+        await fifth;
+        expect(latest().unavailable).toEqual([]);
+      });
     });
 
     it("holds a frame's request through the frame's own session and drops it when the frame goes away", async () => {

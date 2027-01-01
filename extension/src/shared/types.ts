@@ -222,8 +222,11 @@ export interface InterceptionNotice {
   /** The armed tab's pages bypass their service worker, so their requests can be held. */
   serviceWorkerBypassed: boolean;
   lastUnheld: { method: string; url: string; reason: UnheldReason } | null;
-  /** Kinds of traffic this Chrome would not let Stoplight hold for the armed tab. */
-  unavailable: Array<"serviceWorkerBypass" | "childFrames">;
+  /**
+   * Why some traffic of the armed tab is not held: Chrome refused, or the page kept
+   * reloading until Stoplight let its service worker back in ("reloadLoop").
+   */
+  unavailable: Array<"serviceWorkerBypass" | "childFrames" | "reloadLoop">;
 }
 
 export const EMPTY_INTERCEPTION_NOTICE: InterceptionNotice = {

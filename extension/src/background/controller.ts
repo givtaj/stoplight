@@ -35,6 +35,10 @@ const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
 // A request that Chrome reports as cancelled is checked again after the same time.
 const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 const MAX_TRACKED_FETCH_CALLS = 500;
+// A page that reloads by itself this often in a row, each time this soon after the last, is
+// stuck. See endReloadLoop.
+const RELOAD_LOOP_LENGTH = 5;
+const RELOAD_LOOP_GAP_MS = 10_000;
 
 type DebuggerTarget = { tabId: number; sessionId?: string };
 
@@ -153,6 +157,8 @@ export class StoplightController {
   private armInFlight = false;
   private playAllInFlight = false;
   private readonly documentLoads = new Set<string>();
+  /** For each frame in which a script loaded a page of the armed page's own origin: how often in a row it was this one. */
+  private readonly ownLoads = new Map<string, { url: string; count: number; atMs: number }>();
   /** Network ids of fetch() calls. Chrome's Fetch domain labels them "XHR". */
   private readonly fetchCalls = new Set<string>();
   private recheckHeldUntilMs = 0;
@@ -470,6 +476,7 @@ export class StoplightController {
     this.pendingRequests.clear();
     this.continuingRequests.clear();
     this.documentLoads.clear();
+    this.ownLoads.clear();
     this.fetchCalls.clear();
     this.recheckHeldUntilMs = 0;
     this.watchedRequests.clear();
@@ -504,14 +511,14 @@ export class StoplightController {
       return;
     }
 
+    const session = this.toSession(source);
     if (method !== "Fetch.requestPaused") {
-      this.trackUnheldTraffic(this.toSession(source), method, params);
-      await this.onPageNetworkEvent(method, params);
+      this.trackUnheldTraffic(session, method, params);
+      await this.onPageNetworkEvent(session, method, params);
       return;
     }
 
     const paused = params as PausedRequestEvent;
-    const session = this.toSession(source);
     if (paused.networkId) {
       const key = networkKey(session, paused.networkId);
       const watched = this.watchedRequests.get(key);
@@ -907,7 +914,7 @@ export class StoplightController {
   }
 
   /** Network events that can mean the page has abandoned requests Stoplight still holds. */
-  private async onPageNetworkEvent(method: string, params: unknown): Promise<void> {
+  private async onPageNetworkEvent(session: DebuggerTarget, method: string, params: unknown): Promise<void> {
     const networkId = (params as { requestId?: unknown } | null)?.requestId;
     if (typeof networkId !== "string") {
       return;
@@ -916,6 +923,7 @@ export class StoplightController {
       const type = (params as { type?: unknown }).type;
       if (type === "Document") {
         this.documentLoads.add(networkId);
+        await this.endReloadLoop(session, params);
       } else if (type === "Fetch") {
         this.fetchCalls.add(networkId);
         if (this.fetchCalls.size > MAX_TRACKED_FETCH_CALLS) {
@@ -1034,6 +1042,56 @@ export class StoplightController {
     } catch {
       this.markUnavailable("serviceWorkerBypass");
       return false;
+    }
+  }
+
+  /**
+   * Mock Service Worker reloads a page until its service worker controls it. While
+   * Stoplight skips the worker that never happens, and the page reloads without end.
+   * So a page that keeps reloading by itself gets its worker back until the next Arm.
+   * Chrome names a script for such a load. It names none for a reload by hand, and a load
+   * after a click has a user gesture: both start the count again. So does another address,
+   * as in a sign-in. An address of another origin is never kept.
+   */
+  private async endReloadLoop(session: DebuggerTarget, params: unknown): Promise<void> {
+    const load = params as {
+      frameId?: unknown;
+      request?: { url?: string };
+      initiator?: { type?: unknown };
+      hasUserGesture?: unknown;
+      redirectResponse?: unknown;
+    };
+    // A frame with a session of its own has its own switch, and the panel speaks of the
+    // page's. A redirect is still the same load.
+    if (session.sessionId || load.redirectResponse) {
+      return;
+    }
+    const now = this.now();
+    for (const [frame, { atMs }] of this.ownLoads) {
+      if (now - atMs > RELOAD_LOOP_GAP_MS) this.ownLoads.delete(frame);
+    }
+    const frame = String(load.frameId);
+    const url = load.request?.url ?? "";
+    if (load.initiator?.type !== "script" || load.hasUserGesture === true
+      || httpOrigin(url) !== allowlistSiteOrigin(this.state)) {
+      this.ownLoads.delete(frame);
+      return;
+    }
+    const last = this.ownLoads.get(frame);
+    const count = last?.url === url ? last.count + 1 : 1;
+    this.ownLoads.set(frame, { url, count, atMs: now });
+    if (count !== RELOAD_LOOP_LENGTH) {
+      return;
+    }
+    const generation = this.sessionGeneration;
+    try {
+      await this.deps.debuggerApi.sendCommand(session, "Network.setBypassServiceWorker", { bypass: false });
+      if (generation === this.sessionGeneration) {
+        this.interceptionNotice = { ...this.interceptionNotice, serviceWorkerBypassed: false };
+        this.markUnavailable("reloadLoop");
+      }
+    } catch {
+      // The frame is gone, or Chrome never let Stoplight skip the worker.
     }
   }
 
