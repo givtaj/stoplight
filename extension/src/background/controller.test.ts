@@ -2142,7 +2142,7 @@ describe("StoplightController", () => {
         return { ...armed, load };
       }
 
-      it.fails("gets its worker back at the fifth load, until the next Arm", async () => {
+      it("gets its worker back at the fifth load, until the next Arm", async () => {
         const { controller, latest, load } = await armedForLoads();
         // Loads before this Arm do not count.
         await load(own(4));
@@ -2185,7 +2185,7 @@ describe("StoplightController", () => {
         expect(debuggerApi.sendCommand).not.toHaveBeenCalled();
       });
 
-      it.fails("changes nothing in the panel when Chrome refuses, or when a Detach comes first", async () => {
+      it("changes nothing in the panel when Chrome refuses, or when a Detach comes first", async () => {
         const { controller, latest, load } = await armedForLoads();
         debuggerApi.sendCommand.mockRejectedValueOnce(new Error("Not allowed"));
         await load(own(5));
