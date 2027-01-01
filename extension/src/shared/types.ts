@@ -224,7 +224,7 @@ export interface InterceptionNotice {
   lastUnheld: { method: string; url: string; reason: UnheldReason } | null;
   /**
    * Why some traffic of the armed tab is not held: Chrome refused, or the page kept
-   * loading by itself until Stoplight let its service worker back in ("reloadLoop").
+   * reloading until Stoplight let its service worker back in ("reloadLoop").
    */
   unavailable: Array<"serviceWorkerBypass" | "childFrames" | "reloadLoop">;
 }

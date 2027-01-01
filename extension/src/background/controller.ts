@@ -35,7 +35,7 @@ const MAX_BODY_PREVIEW_BYTES = 1024 * 1024;
 // A request that Chrome reports as cancelled is checked again after the same time.
 const CANCELLED_REQUEST_RECHECK_MS = 2_000;
 const MAX_TRACKED_FETCH_CALLS = 500;
-// A page that loads by itself this often in a row, each time this soon after the last, is
+// A page that reloads by itself this often in a row, each time this soon after the last, is
 // stuck. See endReloadLoop.
 const RELOAD_LOOP_LENGTH = 5;
 const RELOAD_LOOP_GAP_MS = 10_000;
@@ -157,8 +157,8 @@ export class StoplightController {
   private armInFlight = false;
   private playAllInFlight = false;
   private readonly documentLoads = new Set<string>();
-  /** For each frame in which a page of the armed tab's own site loaded by itself: how often in a row. */
-  private readonly ownLoads = new Map<string, { count: number; atMs: number }>();
+  /** For each frame in which a script loaded a page of the armed page's own origin: how often in a row it was this one. */
+  private readonly ownLoads = new Map<string, { url: string; count: number; atMs: number }>();
   /** Network ids of fetch() calls. Chrome's Fetch domain labels them "XHR". */
   private readonly fetchCalls = new Set<string>();
   private recheckHeldUntilMs = 0;
@@ -1048,10 +1048,10 @@ export class StoplightController {
   /**
    * Mock Service Worker reloads a page until its service worker controls it. While
    * Stoplight skips the worker that never happens, and the page reloads without end.
-   * So a page that keeps loading by itself gets its worker back until the next Arm. Chrome
-   * names a script for such a load. It names none for a reload by hand, and a load after
-   * a click has a user gesture: both start the count again. So does a page from another
-   * site, as in a sign-in. No address is kept for this.
+   * So a page that keeps reloading by itself gets its worker back until the next Arm.
+   * Chrome names a script for such a load. It names none for a reload by hand, and a load
+   * after a click has a user gesture: both start the count again. So does another address,
+   * as in a sign-in. An address of another origin is never kept.
    */
   private async endReloadLoop(session: DebuggerTarget, params: unknown): Promise<void> {
     const load = params as {
@@ -1071,13 +1071,15 @@ export class StoplightController {
       if (now - atMs > RELOAD_LOOP_GAP_MS) this.ownLoads.delete(frame);
     }
     const frame = String(load.frameId);
+    const url = load.request?.url ?? "";
     if (load.initiator?.type !== "script" || load.hasUserGesture === true
-      || httpOrigin(load.request?.url) !== allowlistSiteOrigin(this.state)) {
+      || httpOrigin(url) !== allowlistSiteOrigin(this.state)) {
       this.ownLoads.delete(frame);
       return;
     }
-    const count = (this.ownLoads.get(frame)?.count ?? 0) + 1;
-    this.ownLoads.set(frame, { count, atMs: now });
+    const last = this.ownLoads.get(frame);
+    const count = last?.url === url ? last.count + 1 : 1;
+    this.ownLoads.set(frame, { url, count, atMs: now });
     if (count !== RELOAD_LOOP_LENGTH) {
       return;
     }

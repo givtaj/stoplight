@@ -98,7 +98,7 @@ test.describe("requests outside the top frame's own network path", () => {
 
       server.reset();
       await targetPage.reload({ waitUntil: "commit" });
-      await expect(sidePanel.locator("#interception-notice")).toContainText("loaded again and again by itself", { timeout: 15_000 });
+      await expect(sidePanel.locator("#interception-notice")).toContainText("kept reloading", { timeout: 15_000 });
       await expect(sidePanel.locator("#service-worker-hint")).toBeHidden();
 
       // The worker controls the page again, and the page stands still while the tab stays armed.

@@ -2121,7 +2121,7 @@ describe("StoplightController", () => {
       expect(latest().serviceWorkerBypassed).toBe(false);
     });
 
-    describe("a page that keeps loading by itself while its service worker is skipped", () => {
+    describe("a page that keeps reloading while its service worker is skipped", () => {
       // What Chrome reports when a page reloads itself, as Mock Service Worker makes it do.
       const ownLoad = (event: object = {}) => ({
         requestId: "load", type: "Document", frameId: "top", request: { url: "https://example.com/dashboard", method: "GET" },
@@ -2166,7 +2166,7 @@ describe("StoplightController", () => {
       it.each([
         ["a reload by hand", ownLoad({ initiator: { type: "other" } })],
         ["a load after a click", ownLoad({ hasUserGesture: true })],
-        ["a page from another site, as in a sign-in", ownLoad({ request: { url: "https://login.example.net/" } })],
+        ["another address, as in a sign-in", ownLoad({ request: { url: "https://example.com/signed-in" } })],
       ])("is counted from the start again after %s", async (_case, other) => {
         const { load } = await armedForLoads();
         await load([...own(4), other, ...own(4)]);
@@ -2176,6 +2176,7 @@ describe("StoplightController", () => {
       it.each<[string, (index: number) => object, chrome.debugger.Debuggee, number]>([
         ["loads in many frames", (index) => ownLoad({ frameId: `frame-${index}` }), page, 0],
         ["the redirects of one load", () => ownLoad({ redirectResponse: { status: 302 } }), page, 0],
+        ["a page or a frame from another origin", () => ownLoad({ request: { url: "https://login.example.net/" } }), page, 0],
         ["a frame with a session of its own", () => ownLoad(), frame, 0],
         ["loads more than ten seconds apart", () => ownLoad(), page, 10_001],
       ])("is not seen in %s", async (_case, event, source, gapMs) => {
