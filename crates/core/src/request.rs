@@ -240,6 +240,49 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "left: [HeaderDraft { name: \"x-test\", value: \"end\" }]")]
+    fn cuts_only_spaces_and_tabs_around_a_value() {
+        for value in [
+            "\u{a0}end\u{a0}",
+            "\u{feff}end\u{feff}",
+            "\u{c}end\u{c}",
+            "\u{b}end\u{b}",
+            "\u{85}end\u{2028}",
+            "a\u{a0} \tb",
+            "",
+        ] {
+            let headers = |value: String| {
+                vec![HeaderDraft {
+                    name: "x-test".into(),
+                    value,
+                }]
+            };
+            let request = normalize_request(NormalizeRequestInput {
+                id: "fetch-1".into(),
+                network_id: None,
+                url: "https://api.example.com/v1/items".into(),
+                method: "POST".into(),
+                resource_type: "Fetch".into(),
+                headers: headers(format!(" \t{value}\t ")),
+                post_data: None,
+                timestamp_ms: 42,
+            });
+            assert_eq!(request.headers, headers(value.into()));
+            assert_eq!(request.header_text, format!("x-test: {value}"));
+
+            let payload = build_continue_payload(ContinueBuildInput {
+                request_id: "request-1".into(),
+                headers: headers(format!(" \t{value}\t ")),
+                body: editable_body("body"),
+            });
+            assert_eq!(
+                payload.map(|payload| payload.headers),
+                Ok(headers(value.into()))
+            );
+        }
+    }
+
+    #[test]
     fn strips_content_length_for_edited_bodies() {
         let payload = build_continue_payload(ContinueBuildInput {
             request_id: "request-1".into(),

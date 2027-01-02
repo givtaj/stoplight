@@ -149,6 +149,31 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "left: \"No changes\"")]
+    fn counts_a_no_break_space_at_the_end_of_a_header_value() {
+        for (edited, summary) in [
+            ("\u{feff}end\u{a0}", "No changes"),
+            (" \t\u{feff}end\u{a0}\t ", "No changes"),
+            ("\u{feff}end", "1 header changed"),
+            ("end\u{a0}", "1 header changed"),
+        ] {
+            let headers = |value: &str| {
+                vec![HeaderDraft {
+                    name: "x-test".into(),
+                    value: value.into(),
+                }]
+            };
+            let diff = compute_diff(ComputeDiffInput {
+                original_headers: headers("\u{feff}end\u{a0}"),
+                edited_headers: headers(edited),
+                original_body: body(""),
+                edited_body: body(""),
+            });
+            assert_eq!(diff.summary, summary, "{edited:?}");
+        }
+    }
+
+    #[test]
     fn describes_body_edits_using_unicode_character_counts() {
         for (before, after, summary) in [
             ("a", "🟢", "Body edited"),

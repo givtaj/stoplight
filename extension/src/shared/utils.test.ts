@@ -35,6 +35,20 @@ describe("shared utils", () => {
     }
   });
 
+  it.fails("cuts only spaces and tabs around a header value", () => {
+    // No-break space, byte order mark, form feed, vertical tab, next line, line separator.
+    for (const code of [0xa0, 0xfeff, 0x0c, 0x0b, 0x85, 0x2028]) {
+      const mark = String.fromCharCode(code);
+      for (const value of [`${mark}end`, `end${mark}`, `a${mark}b`, mark]) {
+        const parsed = parseHeaderText(`x-test: \t${value} \t`);
+        expect.soft(parsed).toEqual([{ name: "x-test", value }]);
+        expect.soft(sameHeaders(parsed, [{ name: "X-Test", value }])).toBe(true);
+        expect.soft(sameHeaders(parsed, [{ name: "x-test", value: value.replace(mark, "") }])).toBe(false);
+      }
+    }
+    expect(parseHeaderText("x-empty: \t\n \u00a0\nx-next:1")).toEqual([{ name: "x-empty", value: "" }, { name: "x-next", value: "1" }]);
+  });
+
   it("normalizes origins and drops invalid rows", () => {
     expect(
       normalizeOrigins([
