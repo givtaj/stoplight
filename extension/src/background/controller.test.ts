@@ -16,7 +16,7 @@ function createMockWasm(): StoplightWasmApi {
         networkId: input.networkId,
         origin: getOrigin(input.url),
         url: input.url,
-        method: input.method.toUpperCase(),
+        method: input.method,
         resourceType: input.resourceType,
         headers: input.headers,
         headerText: headersToText(input.headers),

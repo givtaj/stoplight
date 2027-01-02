@@ -36,7 +36,7 @@ pub fn normalize_request(input: NormalizeRequestInput) -> RequestRecord {
         network_id: input.network_id,
         origin: derive_origin(&input.url),
         url: input.url,
-        method: input.method.to_ascii_uppercase(),
+        method: input.method,
         resource_type: input.resource_type,
         headers,
         header_text,
@@ -157,7 +157,7 @@ mod tests {
             id: "fetch-1".into(),
             network_id: Some("network-1".into()),
             url: "https://api.example.com/v1/items".into(),
-            method: "post".into(),
+            method: "patch".into(),
             resource_type: "Fetch".into(),
             headers: vec![
                 HeaderDraft {
@@ -174,7 +174,7 @@ mod tests {
         });
 
         assert_eq!(request.origin, Some("https://api.example.com".into()));
-        assert_eq!(request.method, "POST");
+        assert_eq!(request.method, "patch");
         assert_eq!(request.body.kind, EditableBodyKind::Json);
         assert_eq!(
             request.header_text,
