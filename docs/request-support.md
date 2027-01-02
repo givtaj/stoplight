@@ -10,6 +10,7 @@ Stoplight holds outgoing Fetch and XMLHttpRequest (XHR) writes, such as `POST`, 
 | A multipart upload or a payload declared as binary | Inspect the available details. The body continues unchanged, and you can edit **Raw headers**. Chrome can omit the file preview. | **Send multipart form** or **Send binary payload** in the local demo. |
 | Text that is not valid UTF-8, such as a Latin-1 form | Stoplight labels it binary. The body continues unchanged, and you can edit **Raw headers**. | A form posted from a page that uses a legacy character set. [Byte-level tests](../extension/tests/e2e/request-fidelity.spec.ts) |
 | A truncated or unavailable body | Inspect the available preview. The body continues unchanged, and you can edit **Raw headers**. | A text upload over the 1 MiB preview limit. [Capture tests](../extension/tests/e2e/alpha-capture.spec.ts) |
+| A header value that is not valid UTF-8, such as a name with accents in the headers of a plain `fetch()` | From the first release after 0.1.0-alpha.7, Stoplight shows the value as the page sent it, and all headers of that request continue unchanged, because Chrome would change the value with any header edit. You can still edit a text body. There are [a few exceptions](#what-happens-to-held-requests). | `x-name: José Müller`. [Byte-level tests](../extension/tests/e2e/request-fidelity.spec.ts) |
 | A CORS preflight labeled in the queue | Choose **Continue Unchanged** for the browser’s permission check. If the server allows the indicated method, look for the actual request next. A `GET` or `HEAD` then goes out at once unless **Also hold reads (GET, HEAD)** is on. | The browser can send `OPTIONS` before a cross-origin JSON `POST`. [Verified example](release/alpha.2-verification.md#public-download-and-installation) |
 | Images, scripts or stylesheets loaded as page resources | Chrome loads them outside the queue. | **Load image, script and stylesheet** in the local demo. |
 
@@ -29,7 +30,7 @@ On first use the allowlist starts with the page origin. Later sessions restore t
 
 ## What happens to held requests?
 
-**Continue Edited** sends the selected draft to the request’s original URL. Only what you changed is replaced: headers and body bytes you left alone go out exactly as Chrome holds them. **Continue Unchanged** sends the selected original. **Play All Originals** sends every queued original in order and discards their drafts.
+**Continue Edited** sends the selected draft to the request’s original URL. Only what you changed is replaced: headers and body bytes you left alone go out exactly as Chrome holds them. Header values that are not valid UTF-8 are an exception in a cookie, in a request from a dedicated worker and in a redirected `keepalive` request: once you edit any header of that request, such a value goes out with letters missing. Versions up to 0.1.0-alpha.7 do this in every request. There, an edit can also change a body’s line breaks and cut a no-break space from the ends of a header value. **Continue Unchanged** sends the selected original. **Play All Originals** sends every queued original in order and discards their drafts.
 
 If the page cancels a held request, for example by reloading or leaving the page, Stoplight removes it from the queue. That request was never sent.
 

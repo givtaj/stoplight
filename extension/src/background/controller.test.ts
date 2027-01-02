@@ -1487,6 +1487,8 @@ describe("StoplightController", () => {
 
         await controller.handleCommand({ type: "continueRequest", requestId: "latin1", headerText: held.headerText, bodyText: "edited" });
         expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "latin1", postData: base64("edited") }]);
+        // The held request took the value with it. Nothing else keeps it.
+        expect([...controller["watchedRequests"].values()].map(({ lostValues }) => [...lostValues])).toEqual([[]]);
       },
     );
 
@@ -2210,6 +2212,21 @@ describe("StoplightController", () => {
       await controller.handleDebuggerEvent(page, "Target.detachedFromTarget", { sessionId: frame.sessionId });
       expect(controller.getState().queue).toEqual([]);
       expect(controller.getState().forwardedRequestCount).toBe(0);
+    });
+
+    it("shows a frame's header value as the page sent it when Chrome announces the call after holding it", async () => {
+      const { controller } = await armedWithNotices();
+      await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+        sessionId: frame.sessionId, targetInfo: { type: "iframe" },
+      });
+      const paused = pausedRequest("in-frame");
+      paused.request.headers = { "x-name": "Josller" };
+      await controller.handleDebuggerEvent(frame, "Fetch.requestPaused", paused);
+      await controller.handleDebuggerEvent(frame, "Network.requestWillBeSent", {
+        requestId: paused.networkId, type: "Fetch",
+        request: { url: paused.request.url, method: "POST", headers: { "x-name": "José Müller" } },
+      });
+      expect(controller.getState().queue.map((request) => request.headerText)).toEqual(["x-name: José Müller"]);
     });
 
     it("counts an allowlisted request that got a response without ever being held", async () => {
