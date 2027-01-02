@@ -1,4 +1,7 @@
-use crate::model::{EditableBody, HeaderDraft};
+use crate::{
+    model::{EditableBody, HeaderDraft},
+    request::trim_value,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -85,7 +88,7 @@ fn normalize_headers(headers: &[HeaderDraft]) -> Vec<HeaderDraft> {
         .iter()
         .map(|header| HeaderDraft {
             name: header.name.trim().to_ascii_lowercase(),
-            value: header.value.trim().to_string(),
+            value: trim_value(&header.value).to_string(),
         })
         .collect()
 }
@@ -146,6 +149,30 @@ mod tests {
         assert!(diff.body_changed);
         assert_eq!(diff.changed_headers, vec!["x-debug".to_string()]);
         assert_eq!(diff.summary, "1 header changed · Body edited");
+    }
+
+    #[test]
+    fn counts_a_no_break_space_at_the_end_of_a_header_value() {
+        for (edited, summary) in [
+            ("\u{feff}end\u{a0}", "No changes"),
+            (" \t\u{feff}end\u{a0}\t ", "No changes"),
+            ("\u{feff}end", "1 header changed"),
+            ("end\u{a0}", "1 header changed"),
+        ] {
+            let headers = |value: &str| {
+                vec![HeaderDraft {
+                    name: "x-test".into(),
+                    value: value.into(),
+                }]
+            };
+            let diff = compute_diff(ComputeDiffInput {
+                original_headers: headers("\u{feff}end\u{a0}"),
+                edited_headers: headers(edited),
+                original_body: body(""),
+                edited_body: body(""),
+            });
+            assert_eq!(diff.summary, summary, "{edited:?}");
+        }
     }
 
     #[test]

@@ -10,8 +10,8 @@ import {
   normalizeOrigins,
   parseHeaderText,
   parseOriginList,
-  restoreOriginalNewlines,
   sameHeaders,
+  sentBody,
 } from "./utils";
 
 describe("shared utils", () => {
@@ -33,6 +33,20 @@ describe("shared utils", () => {
         expect(parseHeaderText(`x-test: ${value}`)).toEqual([{ name: "x-test", value }]);
       }
     }
+  });
+
+  it("cuts only spaces and tabs around a header value", () => {
+    // No-break space, byte order mark, form feed, vertical tab, next line, line separator.
+    for (const code of [0xa0, 0xfeff, 0x0c, 0x0b, 0x85, 0x2028]) {
+      const mark = String.fromCharCode(code);
+      for (const value of [`${mark}end`, `end${mark}`, `a${mark}b`, mark]) {
+        const parsed = parseHeaderText(`x-test: \t${value} \t`);
+        expect.soft(parsed).toEqual([{ name: "x-test", value }]);
+        expect.soft(sameHeaders(parsed, [{ name: "X-Test", value }])).toBe(true);
+        expect.soft(sameHeaders(parsed, [{ name: "x-test", value: value.replace(mark, "") }])).toBe(false);
+      }
+    }
+    expect(parseHeaderText("x-empty: \t\n \u00a0\nx-next:1")).toEqual([{ name: "x-empty", value: "" }, { name: "x-next", value: "1" }]);
   });
 
   it("normalizes origins and drops invalid rows", () => {
@@ -66,11 +80,6 @@ describe("shared utils", () => {
 
   it("compares bodies the way the body editor reports them", () => {
     expect(normalizeNewlines("a\r\nb\rc\nd")).toBe("a\nb\nc\nd");
-    expect(restoreOriginalNewlines("a\nb\nX", "a\r\nb\r\n")).toBe("a\r\nb\r\nX");
-    expect(restoreOriginalNewlines("a\r\nb", "a\r\nb\r\n")).toBe("a\r\nb");
-    for (const original of ["a\nb", "a\r\nb\nc", "a\rb\r\nc", "no line breaks"]) {
-      expect(restoreOriginalNewlines("x\ny", original)).toBe("x\ny");
-    }
   });
 
   it("puts one-line JSON on separate lines and leaves other text alone", () => {
@@ -116,6 +125,95 @@ describe("shared utils", () => {
     expect(isBodyEdited("a\nb", lines)).toBe(false);
     expect(isBodyEdited("a\r\nb", lines)).toBe(false);
     expect(isBodyEdited("a\nb\n", lines)).toBe(true);
+  });
+
+  describe("what an edited body sends", () => {
+    const json = (text: string) => ({ kind: "json" as const, text });
+    const plain = (text: string) => ({ kind: "text" as const, text });
+
+    it("takes back the spread of one-line JSON", () => {
+      // An x in the first and in the last text leaves all the lines between them to be taken back.
+      const edit = (text: string) => {
+        const last = text.lastIndexOf('"');
+        return `${text.slice(0, last)}x${text.slice(last)}`.replace('"', '"x');
+      };
+      for (const text of [
+        '{"title":"Buy milk","tags":["a","b"],"n":{"x":1.5,"none":[],"empty":{}},"end":""}',
+        JSON.stringify({ 'a": "b': '{"c": [1, 2]}, \\', "new\nline": ",\n  }", "sign\u2028": "\u2028  \u2029" }),
+        '["a",[1,[2,[]]],{},"b"]',
+      ]) {
+        const shown = formatJsonBody(json(text));
+        expect(shown).not.toBe(text);
+        expect(sentBody(shown, json(text))).toBe(text);
+        expect(sentBody(edit(shown), json(text))).toBe(edit(text));
+      }
+    });
+
+    it("keeps everything typed into JSON, also when it is no valid JSON any more", () => {
+      const text = '{"title":"Dear Ana, thanks","price":1.5,"done":true,"tags":["a","b"]}';
+      const shown = formatJsonBody(json(text));
+      const edits = [
+        ["Dear", "Dear "],
+        ["Ana, ", "Ana,\n"],
+        ["1.5", "1.0"],
+        ["true", "yes"],
+        ['"b"', '"b'],
+      ];
+      for (const [from, to] of edits) {
+        expect(sentBody(shown.replace(from, to), json(text))).toBe(text.replace(from, to));
+      }
+      const all = (start: string) => edits.reduce((result, [from, to]) => result.replace(from, to), start);
+      expect(sentBody(all(shown), json(text))).toBe(all(text));
+
+      expect(sentBody(shown.replace("true,", 'true,\n  "new": [\n    1\n  ],'), json(text)))
+        .toBe(text.replace("true,", 'true,"new":[1],'));
+      expect(sentBody(`${shown.replace("true", "false")}\n`, json(text))).toBe(`${text.replace("true", "false")}\n`);
+    });
+
+    it("gives every line of other text its own line break back", () => {
+      const mixed = "one\r\ntwo\nthree\rfour\n";
+      for (const [original, draft, sent] of [
+        ["a\rb\rc\r", "A\nb\nC\n", "A\rb\rC\r"],
+        ["a\r\nb\r\nc", "a\nnew\nb\nc\n", "a\r\nnew\r\nb\r\nc\r\n"],
+        ["a\nb\nc", "a\nc", "a\nc"],
+        ["one line", "one\nline", "one\nline"],
+        ["a\rb\n\nc", "a\n\nc", "a\r\r\nc"],
+        [mixed, "one\ntwo\nthree\nfour\n", mixed],
+        [mixed, "ONE\ntwo\nthree\nFOUR\n", "ONE\r\ntwo\nthree\rFOUR\n"],
+        [mixed, "one\ntwo\nnew\nthree\nfour\n", "one\r\ntwo\nnew\nthree\rfour\n"],
+        [mixed, "one\nthree\nfour\n", "one\r\nthree\rfour\n"],
+        [mixed, "new\none\ntwo\nthree\nFOUR\n", "new\r\none\r\ntwo\nthree\rFOUR\n"],
+        [mixed, "ONE\nthree\nFOUR\n", "ONE\r\nthree\rFOUR\n"],
+      ]) {
+        expect(sentBody(draft, plain(original))).toBe(sent);
+      }
+    });
+
+    it("changes nothing but the one letter that was changed, wherever it stands", () => {
+      for (const body of [
+        json('{"to":"Ana, [b]","n":{"x":[1,2],"none":[]}}'),
+        plain("MSH|A\rPID|1\r"),
+        plain("a\r\nbc\r\n"),
+        plain("one\r\ntwo\n\nthree\rfour\n"),
+      ]) {
+        const shown = normalizeNewlines(formatJsonBody(body));
+        let place = 0;
+        let shownPlace = 0;
+        for (const letter of body.text.match(/\r\n|[^]/gu) ?? []) {
+          shownPlace = shown.indexOf(normalizeNewlines(letter), shownPlace);
+          for (const typed of ["x", "", "\n"]) {
+            const draft = shown.slice(0, shownPlace) + typed + shown.slice(shownPlace + 1);
+            const right = body.text.slice(0, place) + typed + body.text.slice(place + letter.length);
+            const sent = sentBody(draft, body);
+            // A line break typed into other text may be of any kind, but it has to arrive.
+            if (typed === "\n" && body.kind === "text") expect(normalizeNewlines(sent)).toBe(draft);
+            else expect(sent).toBe(right);
+          }
+          place += letter.length;
+          shownPlace += 1;
+        }
+      }
+    });
   });
 
   it("treats header drafts as unchanged only when names, values and order match", () => {

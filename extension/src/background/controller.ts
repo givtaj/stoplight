@@ -23,8 +23,8 @@ import {
   normalizeOrigins,
   parseHeaderText,
   requestPathLabel,
-  restoreOriginalNewlines,
   sameHeaders,
+  sentBody,
 } from "../shared/utils";
 import type { StoplightWasmApi } from "../shared/wasm";
 
@@ -161,7 +161,8 @@ export class StoplightController {
   private interceptionNotice: InterceptionNotice = EMPTY_INTERCEPTION_NOTICE;
   // The allowlisted Fetch/XHR request Chrome announced last for each debugger session
   // and network id, until it is counted or answered. A redirect keeps the network id.
-  private readonly watchedRequests = new Map<string, { method: string; url: string; held: boolean }>();
+  // `lostValues` are the header values, by lower-case name, whose letters the pause event loses.
+  private readonly watchedRequests = new Map<string, { method: string; url: string; held: boolean; lostValues: Map<string, string> }>();
   // Under the same key, the calls Chrome paused before it announced them, as method and
   // address. With `keepalive` it announces redirected calls only after the last answer.
   private readonly pausedCalls = new Map<string, string[]>();
@@ -505,8 +506,9 @@ export class StoplightController {
     }
 
     if (method !== "Fetch.requestPaused") {
-      this.trackUnheldTraffic(this.toSession(source), method, params);
-      await this.onPageNetworkEvent(method, params);
+      const session = this.toSession(source);
+      this.trackUnheldTraffic(session, method, params);
+      await this.onPageNetworkEvent(session, method, params);
       return;
     }
 
@@ -541,7 +543,7 @@ export class StoplightController {
         // The frame that sent it went away while it was being captured.
         return;
       }
-      const request = this.describePausedRequest(paused, capture, receivedAtMs);
+      const request = this.withLostValues(session, this.describePausedRequest(paused, capture, receivedAtMs));
       this.pendingRequests.set(paused.requestId, { session, request });
       await this.transition({
         type: "queueRequest",
@@ -734,6 +736,10 @@ export class StoplightController {
         this.emitError("This request has no header preview, so it is inspect-only and can only continue unchanged.");
         return "failed";
       }
+      if (editedHeaders && request.headersReason) {
+        this.emitError("These headers are inspect-only and can only be sent unchanged. Body edits are still sent.");
+        return "failed";
+      }
 
       const overrides: { headers?: HeaderDraft[]; postData?: string } = {};
       if (editedHeaders || bodyEdited) {
@@ -742,7 +748,7 @@ export class StoplightController {
           headers: editedHeaders ?? request.headers,
           body: {
             ...request.body,
-            text: bodyEdited ? restoreOriginalNewlines(bodyText ?? "", request.body.text) : request.body.text,
+            text: bodyEdited ? sentBody(bodyText ?? "", request.body) : request.body.text,
           },
         };
         const command = this.deps.wasm.buildContinuePayload(input);
@@ -834,6 +840,26 @@ export class StoplightController {
     return request;
   }
 
+  /**
+   * Chrome's pause event loses the letters of a header value that is not valid UTF-8, and an edit would
+   * send every value as UTF-8. So such a value is shown as the page sent it, and the headers stay as they are.
+   */
+  private withLostValues(session: DebuggerTarget, request: RequestRecord): RequestRecord {
+    const lostValues = this.watchedRequests.get(networkKey(session, request.networkId ?? ""))?.lostValues;
+    if (!lostValues?.size) {
+      return request;
+    }
+    const headers = request.headers.map(({ name, value }) => ({ name, value: lostValues.get(name.toLowerCase()) ?? value }));
+    // From here on only the held request has them, so they leave memory with it.
+    lostValues.clear();
+    return {
+      ...request,
+      headers,
+      headerText: headersToText(headers),
+      headersReason: "A header value is not valid UTF-8 text. Editing any header would change it too, so the headers are inspect-only.",
+    };
+  }
+
   private async resolvePostData(
     session: DebuggerTarget,
     paused: PausedRequestEvent,
@@ -907,12 +933,18 @@ export class StoplightController {
   }
 
   /** Network events that can mean the page has abandoned requests Stoplight still holds. */
-  private async onPageNetworkEvent(method: string, params: unknown): Promise<void> {
+  private async onPageNetworkEvent(session: DebuggerTarget, method: string, params: unknown): Promise<void> {
     const networkId = (params as { requestId?: unknown } | null)?.requestId;
     if (typeof networkId !== "string") {
       return;
     }
     if (method === "Network.requestWillBeSent") {
+      // Chrome does not always report the request before it is held.
+      const held = Array.from(this.pendingRequests.values()).find(({ request }) => request.networkId === networkId);
+      if (held && this.watchedRequests.get(networkKey(session, networkId))?.lostValues.size) {
+        held.request = this.withLostValues(session, held.request);
+        await this.transition({ type: "queueRequest", request: held.request, timestampMs: this.now() });
+      }
       const type = (params as { type?: unknown }).type;
       if (type === "Document") {
         this.documentLoads.add(networkId);
@@ -921,7 +953,6 @@ export class StoplightController {
         if (this.fetchCalls.size > MAX_TRACKED_FETCH_CALLS) {
           this.fetchCalls.delete(this.fetchCalls.values().next().value as string);
         }
-        // Chrome does not always report the request before it is held.
         if (this.state.queue.some((request) => request.networkId === networkId && request.resourceType === "XHR")) {
           await this.transition({
             type: "setResourceType",
@@ -1111,7 +1142,7 @@ export class StoplightController {
     const event = params as {
       requestId?: unknown;
       type?: unknown;
-      request?: { url?: unknown; method?: unknown };
+      request?: { url?: unknown; method?: unknown; headers?: Record<string, string> };
       redirectHasExtraInfo?: unknown;
       redirectResponse?: { fromServiceWorker?: unknown };
       response?: { fromServiceWorker?: unknown };
@@ -1143,7 +1174,7 @@ export class StoplightController {
       if ((event.type === "Fetch" || event.type === "XHR") && allowlisted
         && this.holdsMethod(requestMethod) && this.holdsSession(session)
         && this.watchedRequests.size < MAX_TRACKED_REQUESTS) {
-        this.watchedRequests.set(key, { method: requestMethod, url, held });
+        this.watchedRequests.set(key, { method: requestMethod, url, held, lostValues: valuesNotUtf8(event.request?.headers) });
       } else {
         this.watchedRequests.delete(key);
       }
@@ -1571,6 +1602,13 @@ export class StoplightController {
 
 function networkKey(session: DebuggerTarget, networkId: string): string {
   return `${session.sessionId ?? ""}|${networkId}`;
+}
+
+/** Header values that are not valid UTF-8, by lower-case name. A network event shows each byte as one character. */
+function valuesNotUtf8(headers: Record<string, string> = {}): Map<string, string> {
+  return new Map(Object.entries(headers)
+    .filter(([, value]) => decodeUtf8(Uint8Array.from(value, (letter) => letter.charCodeAt(0))) === null)
+    .map(([name, value]) => [name.toLowerCase(), value]));
 }
 
 function toErrorMessage(error: unknown): string {

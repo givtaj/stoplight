@@ -1331,7 +1331,7 @@ describe("StoplightController", () => {
         requestId: id, networkId: `network-${id}`, resourceType: "Fetch",
         request: {
           url: `https://example.com/api/${id}`, method: "POST",
-          headers: { "content-type": contentType, "x-token": "original" },
+          headers: { "content-type": contentType, "x-token": "original" } as Record<string, string>,
           hasPostData: true, ...request,
         },
       };
@@ -1407,13 +1407,25 @@ describe("StoplightController", () => {
       expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "crlf", postData: base64("line1\r\nline2\r\nX") }]);
     });
 
-    it("keeps typed LF line breaks when the original body did not use CRLF throughout", async () => {
+    it.each([["bare CR", "a\rb\rc"], ["mixed", "a\nb\r\nc"]])("gives an edited body with %s line breaks its own line breaks back", async (_kind, original) => {
       const { controller } = await armed();
-      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("mixed", "a\nb\r\nc"));
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", pausedRequest("breaks", original));
       await controller.handleCommand({
-        type: "continueRequest", requestId: "mixed", headerText: "content-type: text/plain", bodyText: "a\nb\nc!",
+        type: "continueRequest", requestId: "breaks", headerText: "content-type: text/plain", bodyText: "a\nb\nc!",
       });
-      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "mixed", postData: base64("a\nb\nc!") }]);
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "breaks", postData: base64(`${original}!`) }]);
+    });
+
+    it("sends an edited one-line JSON body on one line", async () => {
+      const original = '{"title":"Red light","tags":[1,2]}';
+      const { controller } = await armed();
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", withBody("json", { postData: original, postDataEntries: byteEntries(original) }));
+      const [held] = controller.getState().queue;
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "json", headerText: held.headerText,
+        bodyText: '{\n  "title": "Red lights",\n  "tags": [\n    1,\n    2\n  ]\n}',
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "json", postData: base64('{"title":"Red lights","tags":[1,2]}') }]);
     });
 
     it("sends edited headers and leaves the body bytes to Chrome", async () => {
@@ -1426,6 +1438,77 @@ describe("StoplightController", () => {
       expect(commands("Fetch.continueRequest")).toEqual([{
         requestId: "headers",
         headers: [{ name: "content-type", value: "text/plain" }, { name: "x-added", value: "yes" }],
+      }]);
+    });
+
+    it("keeps a no-break space around a header value when another header is edited", async () => {
+      const { controller } = await armed();
+      const paused = withBody("space", { postData: "original", postDataEntries: byteEntries("original") }, "text/plain");
+      paused.request.headers = { "x-name": "\u00a0both ends\u00a0", "x-token": "original" };
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", paused);
+      const [held] = controller.getState().queue;
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "space", headerText: held.headerText.replace("original", "edited"), bodyText: "original",
+      });
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "space", headers: [{ name: "x-name", value: "\u00a0both ends\u00a0" }, { name: "x-token", value: "edited" }],
+      }]);
+    });
+
+    // A network event shows each byte of a header value as one character. A pause event decodes the bytes
+    // as UTF-8 and loses the letters that are not.
+    const asBytes = (value: string) => Buffer.from(value, "utf8").toString("latin1");
+
+    function announced(paused: ReturnType<typeof withBody>, headers: Record<string, string>) {
+      return { requestId: paused.networkId, type: "Fetch", request: { url: paused.request.url, method: "POST", headers } };
+    }
+
+    it.each(["before", "after"])(
+      "shows a header value that is not valid UTF-8 as the page sent it and keeps the headers inspect-only when Chrome announces the call %s holding it",
+      async (order) => {
+        const { controller, errors } = await armed();
+        const paused = { ...withBody("latin1", { postData: "original", postDataEntries: byteEntries("original") }, "text/plain"), resourceType: "XHR" };
+        paused.request.headers = { "content-type": "text/plain", "X-Name": "Josller", "x-city": "Zürich" };
+        const sent = announced(paused, { "content-type": "text/plain", "X-Name": "José Müller", "x-city": asBytes("Zürich") });
+        if (order === "before") await controller.handleDebuggerEvent(source, "Network.requestWillBeSent", sent);
+        await controller.handleDebuggerEvent(source, "Fetch.requestPaused", paused);
+        if (order === "after") await controller.handleDebuggerEvent(source, "Network.requestWillBeSent", sent);
+
+        expect(controller.getState().queue).toHaveLength(1);
+        const [held] = controller.getState().queue;
+        expect.soft(held.headerText).toBe("content-type: text/plain\nX-Name: José Müller\nx-city: Zürich");
+        expect.soft(held).toMatchObject({ headersReason: expect.stringContaining("not valid UTF-8"), resourceType: "Fetch", body: { editable: true } });
+
+        await controller.handleCommand({
+          type: "continueRequest", requestId: "latin1", headerText: held.headerText.replace("Zürich", "Bern"), bodyText: "original",
+        });
+        expect.soft(errors).toEqual([expect.stringContaining("inspect-only")]);
+        expect.soft(commands("Fetch.continueRequest")).toEqual([]);
+
+        await controller.handleCommand({ type: "continueRequest", requestId: "latin1", headerText: held.headerText, bodyText: "edited" });
+        expect(commands("Fetch.continueRequest")).toEqual([{ requestId: "latin1", postData: base64("edited") }]);
+        // The held request took the value with it. Nothing else keeps it.
+        expect([...controller["watchedRequests"].values()].map(({ lostValues }) => [...lostValues])).toEqual([[]]);
+      },
+    );
+
+    it.each([
+      ["whose header values are all valid UTF-8", (paused: ReturnType<typeof withBody>) => announced(paused, { "x-city": asBytes("Zürich") })],
+      ["that Chrome never announces, such as a worker's", () => null],
+    ])("keeps the headers editable on a call %s", async (_what, announce) => {
+      const { controller, errors } = await armed();
+      const paused = withBody("utf8", { postData: "original", postDataEntries: byteEntries("original") }, "text/plain");
+      paused.request.headers = { "x-token": "original", "x-city": "Zürich" };
+      const sent = announce(paused);
+      if (sent) await controller.handleDebuggerEvent(source, "Network.requestWillBeSent", sent);
+      await controller.handleDebuggerEvent(source, "Fetch.requestPaused", paused);
+      expect(controller.getState().queue[0].headersReason ?? null).toBeNull();
+      await controller.handleCommand({
+        type: "continueRequest", requestId: "utf8", headerText: "x-token: edited\nx-city: Zürich", bodyText: "original",
+      });
+      expect(errors).toEqual([]);
+      expect(commands("Fetch.continueRequest")).toEqual([{
+        requestId: "utf8", headers: [{ name: "x-token", value: "edited" }, { name: "x-city", value: "Zürich" }],
       }]);
     });
 
@@ -2131,20 +2214,34 @@ describe("StoplightController", () => {
       expect(controller.getState().forwardedRequestCount).toBe(0);
     });
 
+    it("shows a frame's header value as the page sent it when Chrome announces the call after holding it", async () => {
+      const { controller } = await armedWithNotices();
+      await controller.handleDebuggerEvent(page, "Target.attachedToTarget", {
+        sessionId: frame.sessionId, targetInfo: { type: "iframe" },
+      });
+      const paused = pausedRequest("in-frame");
+      paused.request.headers = { "x-name": "Josller" };
+      await controller.handleDebuggerEvent(frame, "Fetch.requestPaused", paused);
+      await controller.handleDebuggerEvent(frame, "Network.requestWillBeSent", {
+        requestId: paused.networkId, type: "Fetch",
+        request: { url: paused.request.url, method: "POST", headers: { "x-name": "José Müller" } },
+      });
+      expect(controller.getState().queue.map((request) => request.headerText)).toEqual(["x-name: José Müller"]);
+    });
+
     it("counts an allowlisted request that got a response without ever being held", async () => {
       const { controller, latest } = await armedWithNotices();
       expect(latest()).toEqual({ unheldCount: 0, serviceWorkerBypassed: true, lastUnheld: null, unavailable: [] });
 
       await controller.handleDebuggerEvent(page, "Network.requestWillBeSent", {
-        requestId: "n1", type: "Fetch", request: { url: "https://example.com/api/save", method: "POST" },
+        requestId: "n1", type: "Fetch", request: { url: "https://example.com/api/save", method: "POST", headers: { "x-name": "José" } },
       });
       await controller.handleDebuggerEvent(page, "Network.responseReceived", {
         requestId: "n1", type: "Fetch", response: { status: 200, fromServiceWorker: true },
       });
-      expect(latest()).toMatchObject({
-        unheldCount: 1,
-        lastUnheld: { method: "POST", url: "https://example.com/api/save", reason: "serviceWorker" },
-      });
+      expect(latest().unheldCount).toBe(1);
+      // Nothing else of the request, such as a header value, goes to the panel.
+      expect(latest().lastUnheld).toEqual({ method: "POST", url: "https://example.com/api/save", reason: "serviceWorker" });
     });
 
     // Chrome keeps the request ID across a redirect and reports the redirect response with the next request.
