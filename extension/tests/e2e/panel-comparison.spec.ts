@@ -189,6 +189,9 @@ test("a JSON body typed back to its original line counts as unedited", async ({}
     await body.fill(original.replace("Red", "Read"));
     await expect(kind).toHaveText("Edited");
     await expect(summary).toHaveText("Body edited (+1 character)");
+    // Line breaks typed after the one line count as themselves, not as a spread body.
+    await body.fill(`${original}\n\n`);
+    await expect(summary).toHaveText("Body edited (+2 characters)");
     await body.fill(original);
     await expect(kind).toHaveText("json");
     await expect(summary).toHaveText("No changes");

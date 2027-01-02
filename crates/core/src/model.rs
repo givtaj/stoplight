@@ -53,6 +53,9 @@ pub struct RequestRecord {
     pub resource_type: String,
     pub headers: Vec<HeaderDraft>,
     pub header_text: String,
+    /// Set when a header value is not valid UTF-8, so an edit would change it: why the headers are inspect-only.
+    #[serde(default)]
+    pub headers_reason: Option<String>,
     pub body: EditableBody,
     pub created_at_ms: i64,
 }

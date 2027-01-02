@@ -40,6 +40,7 @@ pub fn normalize_request(input: NormalizeRequestInput) -> RequestRecord {
         resource_type: input.resource_type,
         headers,
         header_text,
+        headers_reason: None,
         body: decode_body(DecodeBodyInput {
             content_type,
             post_data: input.post_data,
@@ -72,9 +73,14 @@ fn normalize_headers(headers: Vec<HeaderDraft>) -> Vec<HeaderDraft> {
         .into_iter()
         .map(|header| HeaderDraft {
             name: header.name.trim().to_string(),
-            value: header.value.trim().to_string(),
+            value: trim_value(&header.value).to_string(),
         })
         .collect()
+}
+
+/// Only spaces and tabs around a value belong to HTTP. A no-break space or a form feed is part of the value.
+pub(crate) fn trim_value(value: &str) -> &str {
+    value.trim_matches([' ', '\t'])
 }
 
 fn strip_unsafe_continue_headers(headers: &mut Vec<HeaderDraft>) {
@@ -240,7 +246,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "left: [HeaderDraft { name: \"x-test\", value: \"end\" }]")]
     fn cuts_only_spaces_and_tabs_around_a_value() {
         for value in [
             "\u{a0}end\u{a0}",

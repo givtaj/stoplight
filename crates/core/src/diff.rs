@@ -1,4 +1,7 @@
-use crate::model::{EditableBody, HeaderDraft};
+use crate::{
+    model::{EditableBody, HeaderDraft},
+    request::trim_value,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -85,7 +88,7 @@ fn normalize_headers(headers: &[HeaderDraft]) -> Vec<HeaderDraft> {
         .iter()
         .map(|header| HeaderDraft {
             name: header.name.trim().to_ascii_lowercase(),
-            value: header.value.trim().to_string(),
+            value: trim_value(&header.value).to_string(),
         })
         .collect()
 }
@@ -149,7 +152,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "left: \"No changes\"")]
     fn counts_a_no_break_space_at_the_end_of_a_header_value() {
         for (edited, summary) in [
             ("\u{feff}end\u{a0}", "No changes"),

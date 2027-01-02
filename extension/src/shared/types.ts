@@ -58,6 +58,8 @@ export interface RequestRecord {
   resourceType: string;
   headers: HeaderDraft[];
   headerText: string;
+  /** Set when a header value is not valid UTF-8, so an edit would change it: why the headers are inspect-only. */
+  headersReason?: string | null;
   body: EditableBody;
   createdAtMs: number;
 }

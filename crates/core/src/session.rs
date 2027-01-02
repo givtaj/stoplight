@@ -255,6 +255,7 @@ mod tests {
                 value: "application/json".into(),
             }],
             header_text: "content-type: application/json".into(),
+            headers_reason: None,
             body: decode_body(DecodeBodyInput {
                 content_type: Some("application/json".into()),
                 post_data: Some("{\"ok\":true}".into()),
@@ -269,6 +270,7 @@ mod tests {
         captured.body.capture_status = crate::model::BodyCaptureStatus::Truncated;
         captured.body.editable = false;
         captured.body.reason = Some("Body capture is truncated.".into());
+        captured.headers_reason = Some("A header value is not valid UTF-8 text.".into());
         let queued = reduce_session_event(
             SessionState::default(),
             SessionEvent::QueueRequest {
@@ -276,10 +278,19 @@ mod tests {
                 timestamp_ms: 1,
             },
         );
-        let value = serde_json::to_value(&queued).unwrap();
+        let mut value = serde_json::to_value(&queued).unwrap();
         assert_eq!(value["queue"][0]["body"]["captureStatus"], "truncated");
-        let restored: SessionState = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            value["queue"][0]["headersReason"],
+            "A header value is not valid UTF-8 text."
+        );
+        let restored: SessionState = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(restored, queued);
+
+        let record = value["queue"][0].as_object_mut().unwrap();
+        record.remove("headersReason");
+        let without: SessionState = serde_json::from_value(value).unwrap();
+        assert_eq!(without.queue[0].headers_reason, None);
     }
 
     #[test]

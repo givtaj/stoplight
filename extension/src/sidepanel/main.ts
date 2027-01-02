@@ -1,7 +1,7 @@
 import "./styles.css";
 
 import { EMPTY_INTERCEPTION_NOTICE, EMPTY_SESSION_STATE, PORT_NAME, type InterceptionNotice, type PanelCommand, type RequestDiff, type RequestRecord, type SessionState, type WorkerEvent } from "../shared/types";
-import { allowlistSiteOrigin, formatJsonBody, isBodyEdited, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel } from "../shared/utils";
+import { allowlistSiteOrigin, formatJsonBody, isBodyEdited, normalizeNewlines, parseHeaderText, parseOriginList, requestPathLabel, sentBody } from "../shared/utils";
 import { loadStoplightWasm, type StoplightWasmApi } from "../shared/wasm";
 import { isExampleNote, NOTES_EXAMPLE_PAGE } from "../shared/example";
 
@@ -147,7 +147,8 @@ appRoot.innerHTML = `
           <p id="body-hint" class="hint"></p>
           <details id="header-settings" class="disclosure header-settings">
             <summary>Raw headers</summary>
-            <textarea id="headers-editor" aria-label="Raw headers" rows="4" autocomplete="off" spellcheck="false"></textarea>
+            <textarea id="headers-editor" aria-label="Raw headers" aria-describedby="headers-hint" rows="4" autocomplete="off" spellcheck="false"></textarea>
+            <p id="headers-hint" class="hint"></p>
           </details>
           <p id="diff-summary" class="diff-summary">No request selected.</p>
         </div>
@@ -210,6 +211,7 @@ const refs = {
   preflightHint: query<HTMLParagraphElement>("#preflight-hint"),
   diffSummary: query<HTMLParagraphElement>("#diff-summary"),
   headersEditor: query<HTMLTextAreaElement>("#headers-editor"),
+  headersHint: query<HTMLParagraphElement>("#headers-hint"),
   bodyEditor: query<HTMLTextAreaElement>("#body-editor"),
   bodyHint: query<HTMLParagraphElement>("#body-hint"),
   continueUnchangedButton: query<HTMLButtonElement>("#continue-unchanged-button"),
@@ -611,6 +613,9 @@ function renderDetail(): void {
   refs.payloadField.hidden = !bodyEditable && !body.text && (unavailable || Boolean(preflightMethod));
   // Read-only, not disabled: the keyboard can still reach, select and copy the text.
   refs.headersEditor.readOnly = !headersEditable;
+  refs.headersHint.textContent = request.headersReason
+    ? request.headersReason + (bodyEditable ? " The body can still be edited." : "")
+    : "";
   refs.compareButton.hidden = !bodyEditable;
   refs.restoreBodyButton.hidden = !bodyEditable;
   refs.bodyEditor.readOnly = !bodyEditable;
@@ -643,7 +648,7 @@ function canEditBody(request: RequestRecord): boolean {
 // Headers stay editable when the body is inspect-only. Without a header preview
 // there is nothing safe to edit.
 function canEditHeaders(request: RequestRecord): boolean {
-  return request.headers.length > 0 && !corsPreflightMethod(request);
+  return request.headers.length > 0 && !request.headersReason && !corsPreflightMethod(request);
 }
 
 function canContinueEdited(request: RequestRecord): boolean {
@@ -702,20 +707,18 @@ function computeDraftDiff(request: RequestRecord): RequestDiff | null {
     return null;
   }
 
-  // Compare with the original in the draft's own form: on its one line, or spread over several.
-  const originalText = draft.bodyText.includes("\n") ? formatJsonBody(request.body) : request.body.text;
   try {
     return wasmApi.computeDiff({
       originalHeaders: request.headers,
       editedHeaders: parseHeaderText(draft.headerText),
-      // The body editor reports every line break as LF, so compare on those terms.
+      // Compare the original with what the draft sends. Every line break counts as one character.
       originalBody: {
         ...request.body,
-        text: normalizeNewlines(originalText),
+        text: normalizeNewlines(request.body.text),
       },
       editedBody: {
         ...request.body,
-        text: normalizeNewlines(draft.bodyText),
+        text: normalizeNewlines(sentBody(draft.bodyText, request.body)),
       },
     });
   } catch {
@@ -866,6 +869,8 @@ function getSelectedRequest(): RequestRecord | null {
 function ensureDraft(request: RequestRecord): DraftState {
   const existing = drafts.get(request.id);
   if (existing) {
+    // The worker can correct a header value just after the request is held, and then locks the headers.
+    if (request.headersReason) existing.headerText = request.headerText;
     return existing;
   }
 

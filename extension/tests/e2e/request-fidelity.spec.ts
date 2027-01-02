@@ -189,7 +189,6 @@ test.describe("requests reach the server as the user left them", () => {
     { name: "a body with mixed line breaks", contentType: "text/plain", body: "one\r\ntwo\nthree\rfour\n", from: "three", to: "thrEe" },
   ]) {
     test(`one letter changed in ${name} changes nothing else`, async ({}, testInfo) => {
-      test.fail(true, "Not repaired yet.");
       const harness = await launchStoplightHarness(testInfo);
       try {
         const { server, sidePanel, targetPage } = harness;
@@ -203,7 +202,6 @@ test.describe("requests reach the server as the user left them", () => {
         await expect(sidePanel.locator("#diff-summary")).toHaveText("Body edited");
         await dispatchClick(sidePanel, "#continue-edited-button");
         const received = await finish(harness, key);
-        console.log(`Without the repair, one letter changed in ${name}: the server received ${JSON.stringify(received.body)}`);
         expect(received.body).toBe(body.replace(from, to));
         expect(received.bodyBytes).toEqual([...Buffer.from(body.replace(from, to))]);
       } finally {
@@ -213,7 +211,6 @@ test.describe("requests reach the server as the user left them", () => {
   }
 
   test("a header value that is not valid UTF-8 is shown as the page sent it and locks the headers", async ({}, testInfo) => {
-    test.fail(true, "Not repaired yet.");
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { server, sidePanel, targetPage } = harness;
@@ -233,21 +230,14 @@ test.describe("requests reach the server as the user left them", () => {
         // fetch() sends each letter up to U+00FF as one byte. Chrome could send this value on only unchanged.
         const key = await startFixtureRequest(targetPage, {
           url: `${site}/api/latin1-header`,
-          headers: { "content-type": "text/plain", "x-name": "José Müller", "x-note": "original" },
+          headers: { "content-type": "text/plain", "x-name": "José Müller" },
           body: "original",
         });
         if (site === otherSite) {
           await expect(sidePanel.locator(".queue-item .kind")).toHaveText("CORS preflight");
           await continueUnchangedFromSidePanel(sidePanel);
         }
-        await expect(headers).toHaveValue(/^x-name: José Müller$/mu).catch(async (error: Error) => {
-          const shown = (await headers.inputValue()).match(/^x-name: .*$/mu)?.[0];
-          await replaceInHeaders(sidePanel, "x-note: original", "x-note: edited");
-          await dispatchClick(sidePanel, "#continue-edited-button");
-          const { headers: received } = await finish(harness, key);
-          console.log(`Without the repair, another header edited: the panel showed ${JSON.stringify(shown)}, the server received x-name ${JSON.stringify(received["x-name"])} instead of "José Müller"`);
-          throw error;
-        });
+        await expect(headers).toHaveValue(/^x-name: José Müller$/mu);
         await expect(headers).not.toBeEditable();
         await sidePanel.locator("#header-settings").evaluate((details: HTMLDetailsElement) => { details.open = true; });
         await expect(hint).toBeVisible();
@@ -267,7 +257,6 @@ test.describe("requests reach the server as the user left them", () => {
   });
 
   test("a no-break space around a header value stays when another header is edited", async ({}, testInfo) => {
-    test.fail(true, "Not repaired yet.");
     const harness = await launchStoplightHarness(testInfo);
     try {
       const { server, sidePanel, targetPage } = harness;
@@ -281,13 +270,7 @@ test.describe("requests reach the server as the user left them", () => {
         headers: { "x-name": value, "x-note": "original" },
         body: "original",
       });
-      await expect(sidePanel.locator("#headers-editor")).toHaveValue(/^x-name: \u00a0both ends\u00a0$/mu).catch(async (error: Error) => {
-        await replaceInHeaders(sidePanel, "x-note: original", "x-note: edited");
-        await dispatchClick(sidePanel, "#continue-edited-button");
-        const { headers: received } = await finish(harness, key);
-        console.log(`Without the repair, another header edited: the server received x-name ${JSON.stringify(received["x-name"])} instead of ${JSON.stringify(value)}`);
-        throw error;
-      });
+      await expect(sidePanel.locator("#headers-editor")).toHaveValue(/^x-name: \u00a0both ends\u00a0$/mu);
       await replaceInHeaders(sidePanel, "x-note: original", "x-note: edited");
       await expect(sidePanel.locator("#diff-summary")).toHaveText("1 header changed");
       await dispatchClick(sidePanel, "#continue-edited-button");
